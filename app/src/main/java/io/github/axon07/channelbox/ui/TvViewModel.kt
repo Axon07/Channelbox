@@ -1600,8 +1600,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 val st = _shift.value ?: break
                 if (st.onBuffer && !st.paused && player.exo.playbackState == androidx.media3.common.Player.STATE_ENDED) {
                     val ch = _current.value
-                    if (st.archiveFrom != null && ch != null && System.currentTimeMillis() - st.archiveTo > 90_000) {
-                        openArchive(ch, st.archiveTo, paused = false)
+                    // Where the archive part stopped; still well behind live: carry on from there.
+                    val reached = st.archiveFrom?.let { it + player.exo.currentPosition }
+                    if (reached != null && ch != null && System.currentTimeMillis() - reached > 30_000) {
+                        openArchive(ch, reached, paused = false)
                     } else {
                         goLive()
                     }
@@ -1662,13 +1664,19 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         openArchive(ch, from, paused = st?.paused == true)
     }
 
+    /** How far past "now" a rewound archive part is asked for. */
+    private val ARCHIVE_AHEAD = 3 * 60 * 60_000L
+
     /** Plays the channel from the provider's archive, starting at wall-clock time [from]. */
     private fun openArchive(ch: ChannelEntity, from: Long, paused: Boolean) {
         // Archive links are per minute on most providers (Xtream): open at the minute, then seek.
         val start = from - from % 60_000
-        val end = maxOf(System.currentTimeMillis(), start + 60_000)
+        // Ask for well past "now": the provider keeps recording, so the rewound picture keeps
+        // playing behind live. (Asking only up to "now" gave a part a minute or two long when
+        // rewound a little – it ended after a few seconds and jumped back to live.)
+        val end = System.currentTimeMillis() + ARCHIVE_AHEAD
         val live = StreamSpecs.from(ch)
-        val url = Catchup.buildUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, start, end)
+        val url = Catchup.buildUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, start, end, openEnded = true)
         if (url == null) {
             showToast("Catch-up isn't available for this channel")
             goLive()
