@@ -1598,19 +1598,45 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             while (_shift.value != null) {
                 delay(1_000)
                 val st = _shift.value ?: break
-                if (st.onBuffer && !st.paused && player.exo.playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                    val ch = _current.value
-                    // Where the archive part stopped; still well behind live: carry on from there.
-                    val reached = st.archiveFrom?.let { it + player.exo.currentPosition }
-                    if (reached != null && ch != null && System.currentTimeMillis() - reached > 30_000) {
-                        openArchive(ch, reached, paused = false)
-                    } else {
+                if (!st.onBuffer || st.paused) continue
+                val exo = player.exo
+                val ended = exo.playbackState == androidx.media3.common.Player.STATE_ENDED
+                // A dropped connection mid-archive stops the player with an error (it doesn't retry
+                // on-demand streams by itself).
+                val failed = exo.playbackState == androidx.media3.common.Player.STATE_IDLE && exo.playerError != null
+                if (!ended && !failed) continue
+                val ch = _current.value
+                val from = st.archiveFrom
+                if (from == null || ch == null) {
+                    goLive()
+                    continue
+                }
+                // Many providers (most Xtream servers) only send the archive up to the moment it was
+                // asked for, so a part rewound a little ends after a few seconds. Ask for the next
+                // part from where this one stopped and keep playing behind live – only rejoin live
+                // when it has really caught up, or the archive keeps giving nothing.
+                val reached = from + exo.currentPosition
+                val behind = System.currentTimeMillis() - reached
+                val played = reached - st.startedAt
+                emptyParts = if (played < 4_000) emptyParts + 1 else 0
+                when {
+                    behind < ARCHIVE_CAUGHT_UP -> goLive()
+                    emptyParts >= 3 -> {
+                        showToast("The provider's archive stops here – back to live")
                         goLive()
+                    }
+                    else -> {
+                        // A part that gave almost nothing: give the provider a moment to record more.
+                        if (emptyParts > 0) delay(2_000L * emptyParts)
+                        if (_shift.value?.startedAt == st.startedAt) openArchive(ch, reached, paused = false, quiet = true)
                     }
                 }
             }
         }
     }
+
+    /** Archive parts in a row that played next to nothing (the provider has nothing more yet). */
+    private var emptyParts = 0
 
     // ---- Rewinding live TV through the provider's archive (catch-up) ------------------------
 
@@ -1654,6 +1680,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             goLive()
             return
         }
+        emptyParts = 0
         val st = _shift.value
         val from = System.currentTimeMillis() - behind
         val start = st?.archiveFrom
@@ -1664,11 +1691,14 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         openArchive(ch, from, paused = st?.paused == true)
     }
 
+    /** Closer than this to live when an archive part ends: rejoin live instead of asking for more. */
+    private val ARCHIVE_CAUGHT_UP = 8_000L
+
     /** How far past "now" a rewound archive part is asked for. */
     private val ARCHIVE_AHEAD = 3 * 60 * 60_000L
 
     /** Plays the channel from the provider's archive, starting at wall-clock time [from]. */
-    private fun openArchive(ch: ChannelEntity, from: Long, paused: Boolean) {
+    private fun openArchive(ch: ChannelEntity, from: Long, paused: Boolean, quiet: Boolean = false) {
         // Archive links are per minute on most providers (Xtream): open at the minute, then seek.
         val start = from - from % 60_000
         // Ask for well past "now": the provider keeps recording, so the rewound picture keeps
@@ -1691,7 +1721,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             archiveFrom = start, archiveTo = end,
         )
         watchShift()
-        showBanner()
+        // Carrying on into the next archive part happens without the info banner popping up.
+        if (!quiet) showBanner()
     }
 
     // ---- Playback -------------------------------------------------------------------------

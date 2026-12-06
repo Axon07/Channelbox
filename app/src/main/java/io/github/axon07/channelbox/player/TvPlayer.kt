@@ -422,7 +422,10 @@ class TvPlayer(
         // DefaultDataSource adds udp://, rtmp://, file:// … and uses OkHttp for http(s).
         val dataSource = if (s.url.startsWith("smb://")) SmbDataSource.Factory(storageSettings)
         else DefaultDataSource.Factory(context, httpSource)
-        val sources = DefaultMediaSourceFactory(context).setDataSourceFactory(dataSource)
+        // Constant-bitrate seeking lets a rewound archive (.ts, often without an index) open at the
+        // exact second instead of the start of the minute the provider's link points to.
+        val extractors = androidx.media3.extractor.DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+        val sources = DefaultMediaSourceFactory(context, extractors).setDataSourceFactory(dataSource)
         val item = MediaItem.Builder().setUri(s.url)
         if (mime != null) item.setMimeType(mime)
 
