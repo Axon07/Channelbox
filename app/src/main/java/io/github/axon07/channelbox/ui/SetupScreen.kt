@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,6 +76,39 @@ fun SetupScreen(
     }
     var name by rememberSaveable { mutableStateOf(initial?.name.orEmpty()) }
     var m3uUrl by rememberSaveable { mutableStateOf(initial?.m3uUrl.orEmpty()) }
+    // "Choose a file on this device": copied into the app, the playlist points at the copy.
+    var pickedName by rememberSaveable { mutableStateOf<String?>(null) }
+    val pickContext = androidx.compose.ui.platform.LocalContext.current
+    val pickScope = androidx.compose.runtime.rememberCoroutineScope()
+    fun pickToast(text: String) = android.widget.Toast.makeText(pickContext, tr(text), android.widget.Toast.LENGTH_LONG).show()
+    val onPicked: (android.net.Uri?) -> Unit = { uri ->
+        if (uri != null) pickScope.launch {
+            try {
+                val (link, fileName) = io.github.axon07.channelbox.data.LocalPlaylist.import(pickContext, uri, id)
+                m3uUrl = link
+                pickedName = fileName
+                if (name.isBlank()) name = fileName.substringBeforeLast('.')
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                pickToast(e.message ?: "Couldn't read that file")
+            }
+        }
+    }
+    val openDoc = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument(), onPicked)
+    val getContent = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent(), onPicked)
+    fun pickFile() {
+        // Many TV boxes have no system file picker: try both kinds, then explain.
+        try {
+            openDoc.launch(arrayOf("*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            try {
+                getContent.launch("*/*")
+            } catch (_: android.content.ActivityNotFoundException) {
+                pickToast("This device has no file browser – install a file manager app, or use a link")
+            }
+        }
+    }
     var server by rememberSaveable { mutableStateOf(initial?.xtServer.orEmpty()) }
     var user by rememberSaveable { mutableStateOf(initial?.xtUser.orEmpty()) }
     var pass by rememberSaveable { mutableStateOf(initial?.xtPass.orEmpty()) }
@@ -195,7 +229,19 @@ fun SetupScreen(
                             TvTextField("Username", user, { user = it })
                             TvTextField("Password", pass, { pass = it }, password = true)
                         }
-                        else -> TvTextField("Playlist URL", m3uUrl, { m3uUrl = it }, keyboardType = KeyboardType.Uri)
+                        else -> {
+                            if (io.github.axon07.channelbox.data.LocalPlaylist.isLocal(m3uUrl)) {
+                                // A file from the device: show its name, not the app's internal path.
+                                Text(tr("Playlist file: {}").replace("{}", pickedName ?: tr("chosen file")), fontSize = 15.sp, color = Palette.Text)
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    QuietButton("Choose another file") { pickFile() }
+                                    QuietButton("Use a link instead") { m3uUrl = ""; pickedName = null }
+                                }
+                            } else {
+                                TvTextField("Playlist URL", m3uUrl, { m3uUrl = it }, keyboardType = KeyboardType.Uri)
+                                QuietButton("Or choose a file on this device (.m3u / .m3u8)") { pickFile() }
+                            }
+                        }
                     }
                     TvTextField("Extra TV guide (XMLTV) URL – optional. Manage guides in Settings → TV guide", epgUrl, { epgUrl = it }, keyboardType = KeyboardType.Uri)
                 }

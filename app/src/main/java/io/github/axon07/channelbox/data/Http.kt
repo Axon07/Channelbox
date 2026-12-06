@@ -175,6 +175,12 @@ private fun doh(key: String, address: String?): Dns? {
  */
 suspend fun <T> OkHttpClient.download(url: String, timeoutSeconds: Long = 0, block: (InputStream) -> T): T =
     withContext(Dispatchers.IO) {
+        // A playlist file picked from the device (copied into the app's storage).
+        if (url.startsWith("file://")) {
+            val file = LocalPlaylist.file(url)
+            if (!file.exists()) throw IOException("The playlist file is gone – choose it again in the playlist's settings")
+            return@withContext file.inputStream().use(block)
+        }
         val request = try {
             Request.Builder().url(url).build()
         } catch (e: IllegalArgumentException) {

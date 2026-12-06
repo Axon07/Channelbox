@@ -680,6 +680,7 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun removePlaylist(id: String) {
+        current().playlists.firstOrNull { it.id == id }?.let { LocalPlaylist.delete(context, it.m3uUrl) }
         editPlaylists { list -> list.removeAll { it.id == id } }
         // Guides added only for that playlist go with it; shared ones just stop listing it.
         editEpgSources { list ->
