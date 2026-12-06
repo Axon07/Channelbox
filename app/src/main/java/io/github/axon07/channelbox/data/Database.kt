@@ -193,7 +193,10 @@ abstract class ChannelDao {
 
 @Dao
 interface ProgramDao {
-    @Query("SELECT * FROM programs WHERE stop > :from AND start < :to ORDER BY start")
+    // The lower bound on start lets SQLite read just the window from the start index instead of every
+    // programme before it (all the past days kept for catch-up) – the guide appears straight away
+    // at start-up from the programmes saved last time. No programme runs longer than a day.
+    @Query("SELECT * FROM programs WHERE start > :from - 86400000 AND start < :to AND stop > :from ORDER BY start")
     fun observeWindow(from: Long, to: Long): Flow<List<ProgramEntity>>
 
     /** Guide search: programmes whose title contains [query], ending after [from]. */

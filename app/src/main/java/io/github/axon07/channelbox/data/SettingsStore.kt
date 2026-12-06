@@ -315,6 +315,7 @@ class SettingsStore(private val context: Context) {
         val CAPTIONS_DEFAULT = booleanPreferencesKey("captions_by_default")
         val LANGUAGE = stringPreferencesKey("language")
         val LAST_CHANNEL = stringPreferencesKey("last_channel")
+        val LAST_FILTER = stringPreferencesKey("last_filter")
         val PLAY_LAST = booleanPreferencesKey("play_last_on_start")
         val SHOW_NUMBERS = booleanPreferencesKey("guide_show_numbers")
         val COLLAPSE_PLAYLISTS = booleanPreferencesKey("menu_collapse_playlists")
@@ -705,6 +706,10 @@ class SettingsStore(private val context: Context) {
     suspend fun setCaptionsByDefault(on: Boolean) = context.dataStore.edit { it[Keys.CAPTIONS_DEFAULT] = on }
     suspend fun setLanguage(code: String) = context.dataStore.edit { it[Keys.LANGUAGE] = code }
     suspend fun setLastChannel(id: String) = context.dataStore.edit { it[Keys.LAST_CHANNEL] = id }
+
+    /** The channel list (All, Favourites, a playlist or a group) the last channel was played from. */
+    suspend fun setLastFilter(code: String) = context.dataStore.edit { it[Keys.LAST_FILTER] = code }
+    suspend fun lastFilter(): String? = context.dataStore.data.first()[Keys.LAST_FILTER]
 
     /**
      * The channel playing, saved whole, so the next start can play it straight away – before the

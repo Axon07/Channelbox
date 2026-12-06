@@ -211,14 +211,29 @@ private fun httpHint(code: Int): String = when (code) {
     else -> ""
 }
 
-/** Transparently un-gzips .gz guide files (detected by magic bytes, not file name). */
+/**
+ * Transparently unpacks compressed guide files: gzip (.gz) and xz (.xz), detected by their first
+ * bytes, not the file name.
+ */
 fun maybeGunzip(input: InputStream): InputStream {
     val buffered = BufferedInputStream(input, 64 * 1024)
-    buffered.mark(2)
-    val b1 = buffered.read()
-    val b2 = buffered.read()
+    buffered.mark(6)
+    val head = ByteArray(6)
+    var n = 0
+    while (n < head.size) {
+        val r = buffered.read(head, n, head.size - n)
+        if (r < 0) break
+        n += r
+    }
     buffered.reset()
-    return if (b1 == 0x1f && b2 == 0x8b) GZIPInputStream(buffered, 64 * 1024) else buffered
+    fun at(i: Int) = if (i < n) head[i].toInt() and 0xFF else -1
+    return when {
+        at(0) == 0x1f && at(1) == 0x8b -> GZIPInputStream(buffered, 64 * 1024)
+        // xz: FD 37 7A 58 5A 00
+        at(0) == 0xFD && at(1) == 0x37 && at(2) == 0x7A && at(3) == 0x58 && at(4) == 0x5A && at(5) == 0x00 ->
+            BufferedInputStream(org.tukaani.xz.XZInputStream(buffered), 64 * 1024)
+        else -> buffered
+    }
 }
 
 /** Keeps usernames/passwords out of error messages shown on screen. */

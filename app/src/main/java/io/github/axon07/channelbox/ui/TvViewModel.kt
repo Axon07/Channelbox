@@ -1325,6 +1325,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // leaving the guide on an empty group ("No channels in this group").
         viewModelScope.launch {
             filters.collect { fs ->
+                pendingFilter?.let { want -> if (want in fs) { _filter.value = want; pendingFilter = null } }
                 val f = _filter.value
                 if (f != ChannelFilter.All && f !in fs && allChannels.value.isNotEmpty()) _filter.value = ChannelFilter.All
             }
@@ -1403,7 +1404,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             val autoPlay = s.playLastOnStart
             // Play the channel from last time straight away, from what was saved
             // when it was tuned – before reading the channel list or reloading the playlist.
-            if (autoPlay) startLastChannel(s)
+            if (autoPlay) {
+                restoreFilter()
+                startLastChannel(s)
+            }
             val hasChannels = repo.hasChannels()
             if (hasChannels && autoPlay) ensurePlaying()
             // Clean up after playlists removed in an older version (or while a reload was running) –
@@ -1717,7 +1721,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             previous = _current.value
             _current.value = channel
             player.play(StreamSpecs.from(channel))
-            viewModelScope.launch { c.settings.setLastChannel(channel) }
+            val list = _filter.value
+            viewModelScope.launch {
+                c.settings.setLastChannel(channel)
+                // Next start opens it in the same list (e.g. Favourites), so ▲/▼ go through that list.
+                c.settings.setLastFilter(encodeFilter(list))
+            }
         } else if (!player.isLive) {
             player.play(StreamSpecs.from(channel))
         }
@@ -1756,6 +1765,37 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         tune(p)
+    }
+
+    /** A group from last time, applied once the groups are known (they come with the channel list). */
+    private var pendingFilter: ChannelFilter? = null
+
+    private fun encodeFilter(f: ChannelFilter): String = when (f) {
+        ChannelFilter.All -> "all"
+        ChannelFilter.Favorites -> "fav"
+        is ChannelFilter.Source -> "src\u0001${f.id}\u0001${f.name}"
+        is ChannelFilter.Group -> "grp\u0001${f.playlistId.orEmpty()}\u0001${f.name}"
+    }
+
+    private fun decodeFilter(code: String?): ChannelFilter? {
+        code ?: return null
+        val p = code.split('\u0001')
+        return when (p[0]) {
+            "all" -> ChannelFilter.All
+            "fav" -> ChannelFilter.Favorites
+            "src" -> if (p.size == 3) ChannelFilter.Source(p[1], p[2]) else null
+            "grp" -> if (p.size == 3) ChannelFilter.Group(p[2], p[1].ifEmpty { null }) else null
+            else -> null
+        }
+    }
+
+    /** Opens the channel list the last channel was played from (Favourites, a group…). */
+    private suspend fun restoreFilter() {
+        val f = decodeFilter(c.settings.lastFilter()) ?: return
+        when (f) {
+            ChannelFilter.All, ChannelFilter.Favorites -> _filter.value = f
+            else -> if (f in filters.value) _filter.value = f else pendingFilter = f
+        }
     }
 
     /** Plays the channel saved last time, without waiting for anything else. */
@@ -1810,12 +1850,14 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Lists, guide, favourites ---------------------------------------------------------
 
     fun setFilter(filter: ChannelFilter) {
+        pendingFilter = null
         _filter.value = filter
     }
 
     fun cycleFilter(delta: Int) {
         val list = filters.value
         val index = list.indexOf(_filter.value).coerceAtLeast(0)
+        pendingFilter = null
         _filter.value = list[(index + delta).mod(list.size)]
     }
 
