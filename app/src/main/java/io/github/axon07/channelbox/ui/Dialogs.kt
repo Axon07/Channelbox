@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +58,12 @@ fun DialogCard(
     ) {
         Column(
             Modifier
+                // The remote stays inside the dialog: ▲▼◀▶ never wander to the screen behind it.
+                .focusProperties {
+                    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                    exit = { androidx.compose.ui.focus.FocusRequester.Cancel }
+                }
+                .focusGroup()
                 .width(width)
                 .clip(DialogStyle.Shape)
                 .background(DialogStyle.Card)

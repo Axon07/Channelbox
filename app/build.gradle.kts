@@ -135,6 +135,7 @@ dependencies {
     implementation(libs.zxing.core) // QR code for "add a playlist from your phone"
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.gson) // streaming JSON for Stalker portals (huge guides without filling memory)
+    implementation(libs.xz) // .xz compressed TV guides
 
     testImplementation(libs.junit)
     testImplementation(libs.kxml2)

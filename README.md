@@ -43,10 +43,11 @@ You can also use **Settings → Check for updates**. The first time, Android ask
 
 | | |
 |---|---|
-| **Sources** | M3U / M3U8 playlist URL (incl. `.gz`), Xtream Codes login, Stalker / Ministra portal (portal URL + MAC address – see [Stalker portals](#stalker-portals)). **Several playlists at once**, merged into one lineup, each with its own name, guide and on/off switch. Huge provider lists (100 MB+) are read as they download |
+| **Sources** | M3U / M3U8 playlist URL (incl. `.gz`) or a playlist file on the device, Xtream Codes login, Stalker / Ministra portal (portal URL + MAC address, presenting as the MAG model you choose – see [Stalker portals](#stalker-portals)). **Several playlists at once**, merged into one lineup, each with its own name, guide and on/off switch. Huge provider lists (100 MB+) are read as they download |
 | **Add from your phone** | The add-playlist screen shows a QR code: scan it, type the link, login or portal + MAC on your phone, press Send. Works only on your home network and only while that screen is open |
-| **TV guide** | XMLTV (incl. `.xml.gz`) from every guide the playlist lists (`url-tvg`), from Xtream (`xmltv.php`, filled in from the server's own per-channel guide where it's missing), plus your own sources. Channels are matched by `tvg-id`, then a loose id match, then by name (ignoring "US:", "HD", "(1080p)" and similar) |
+| **TV guide** | XMLTV (incl. `.xml.gz` and `.xml.xz`) from every guide the playlist lists (`url-tvg`), from Xtream (`xmltv.php`), from Stalker portals, plus your own sources. Channels are matched by `tvg-id`, then a loose id match, then by name (ignoring "US:", "HD", "(1080p)" and similar) |
 | **TV guide sources** | Settings → TV guide, laid out like TiviMate's EPG settings. Every guide is a source: the ones your playlists come with are added automatically (e.g. an Xtream server's `xmltv.php`), and you can add your own. Each source has a name, link, time offset (h:min), on/off and "Default source" (used by every playlist); otherwise you tick which sources a playlist uses in that playlist's settings. Sources higher in the list win. Also: past days to keep, days ahead, store programme descriptions, update interval, update on app start, update on playlists change, update now, clear, and the latest update status |
+| **Remote control** | Settings → Remote control: choose what each button does while watching full screen – Back, OK (press or hold), arrows, Channel ±, Menu, Info, Guide, Play/Pause, ◀◀/▶▶, Stop and the colour keys – e.g. hold Back to exit. Exit Channelbox is also in the options menu and Settings |
 | **Guide screen** | Cable-style grid (channels × time) with a live video preview in the corner, programme details and a "now" line. Hold Back to go straight back to the channel full screen. Marks programmes set to record and locked channels; adapts to small screens |
 | **Groups menu** | Back from the guide: channel groups (one section per playlist when you have several). Back again (or ◀) opens the side menu: Search, Live TV, Movies, TV Shows, Recordings and Settings |
 | **Movies & TV Shows** | From the playlist or the provider's Xtream API: poster grid by category, search, "Continue watching", seasons and episodes, resume where you stopped. Hide categories you don't want (Settings → Playlist & guide → Movie / TV show categories, or hold OK on a category) Xtream-style M3U links get real posters and details from the API automatically |
@@ -75,7 +76,7 @@ You can also use **Settings → Check for updates**. The first time, Android ask
 | **Favourites** | Hold OK on a channel in the list or guide |
 | **Set-top box mode** | Optional start on boot and on wake from sleep, optional "use as home screen", resumes the last channel. Back goes TV → Guide → Groups → side menu → "Press Back again to exit"; the last step can also be set to never exit, or exit straight away |
 | **Touch & mouse** | Tap the picture for the controls (record, pause, live, favourite, CC, multi-view, mini player, ⋯); swipe up/down to change channel; tap anything in the list or guide |
-| **Background refresh** | Playlist and guide reload every 6/12/24/48 hours, or only when you choose |
+| **Background refresh** | Playlist and guide reload every 6/12/24/48 hours, a Custom interval in minutes (down to every minute – for playlists whose links expire; short intervals reload the channel list only), or only when you choose |
 
 ## Stalker portals
 

@@ -1,6 +1,7 @@
 package io.github.axon07.channelbox.system
 
 import android.content.Context
+import io.github.axon07.channelbox.data.QUICK_RELOAD_MINUTES
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -23,8 +24,11 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         if (!s.hasSource) return Result.success()
         val now = System.currentTimeMillis()
         fun due(last: Long, hours: Int) = hours > 0 && now - last >= hours * HOUR - SLACK
+        val every = s.reloadEveryMinutes
+        val playlistsDue = every > 0 && now - s.lastRefresh >= every * 60_000L - minOf(SLACK, every * 60_000L / 4)
         return when {
-            due(s.lastRefresh, s.refreshHours) -> if (c.repository.refresh()) Result.success() else Result.retry()
+            playlistsDue ->
+                if (c.repository.refresh(quick = every < QUICK_RELOAD_MINUTES)) Result.success() else Result.retry()
             due(s.lastGuideRefresh, s.guideRefreshHours) -> if (c.repository.refreshGuide()) Result.success() else Result.retry()
             else -> Result.success()
         }
@@ -36,15 +40,19 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         /** Runs come a little early or late; a run within half an hour of being due counts. */
         private const val SLACK = 30 * 60_000L
 
-        /** Every [refreshHours] (playlists) and [guideHours] (guide alone); 0 = off for that one. */
-        fun schedule(context: Context, refreshHours: Int, guideHours: Int = 0) {
-            val hours = listOf(refreshHours, guideHours).filter { it > 0 }.minOrNull() ?: 0
+        /**
+         * Every [refreshMinutes] (playlists) and [guideHours] (guide alone); 0 = off for that one.
+         * Android runs background work at most every 15 minutes; shorter Custom intervals are kept
+         * by the app itself while it's open.
+         */
+        fun schedule(context: Context, refreshMinutes: Int, guideHours: Int = 0) {
+            val minutes = listOf(refreshMinutes, guideHours * 60).filter { it > 0 }.minOrNull() ?: 0
             val workManager = WorkManager.getInstance(context)
-            if (hours <= 0) {
+            if (minutes <= 0) {
                 workManager.cancelUniqueWork(NAME)
                 return
             }
-            val request = PeriodicWorkRequestBuilder<RefreshWorker>(hours.toLong(), TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<RefreshWorker>(minutes.coerceAtLeast(15).toLong(), TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             workManager.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)

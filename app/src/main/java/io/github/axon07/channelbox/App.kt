@@ -28,6 +28,7 @@ class App : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.axon07.channelbox.system.CrashLog.install(this)
         val settings = SettingsStore(this)
         // Settings are read once here (one disk read): network options (proxy, DNS, user agent –
         // changing them restarts the app) and the language, before the first screen draws.
@@ -41,7 +42,7 @@ class App : Application(), ImageLoaderFactory {
             if (code != "en") io.github.axon07.channelbox.ui.I18n.load(this, code)
         }
         scope.launch {
-            container.settings.current().let { RefreshWorker.schedule(this@App, it.refreshHours, it.guideRefreshHours) }
+            container.settings.current().let { RefreshWorker.schedule(this@App, it.reloadEveryMinutes, it.guideRefreshHours) }
             container.recorder.tidyUp()
         }
         // "Start when the box wakes up": the screen-on broadcast only reaches running apps, so it's

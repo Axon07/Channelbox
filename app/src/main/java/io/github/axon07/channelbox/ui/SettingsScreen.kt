@@ -62,6 +62,9 @@ import androidx.tv.material3.Surface
 import io.github.axon07.channelbox.BuildConfig
 import io.github.axon07.channelbox.data.AppSettings
 import io.github.axon07.channelbox.data.EpgSource
+import io.github.axon07.channelbox.data.RemoteAction
+import io.github.axon07.channelbox.data.RemoteButton
+import io.github.axon07.channelbox.data.defaultLabel
 import io.github.axon07.channelbox.data.EpgStatus
 import io.github.axon07.channelbox.data.GUIDE_PAST_CHOICES
 import io.github.axon07.channelbox.data.GUIDE_REFRESH_CHOICES
@@ -85,7 +88,8 @@ private enum class SettingsCategory(val title: String, val blurb: String) {
     PLAYLISTS("Playlists", "Your TV services: add, edit and reload"),
     EPG("TV guide", "Guide sources, updates and time shift"),
     SOURCE("Channels & groups", "Channel list, groups and movie & show categories"),
-    PLAYBACK("Playback", "Picture, sound, quality and the remote"),
+    PLAYBACK("Playback", "Picture, sound and quality"),
+    REMOTE("Remote control", "Choose what each remote button does"),
     NETWORK("Network & VPN", "VPN, proxy and private DNS"),
     RECORDINGS("Recordings", "Where recordings are saved"),
     STARTUP("Start-up & exit", "Make it behave like a cable box"),
@@ -103,6 +107,7 @@ private fun SettingsCategory.icon(): ImageVector = when (this) {
     SettingsCategory.NETWORK -> AppIcons.Shield
     SettingsCategory.RECORDINGS -> AppIcons.Record
     SettingsCategory.STARTUP -> AppIcons.Power
+    SettingsCategory.REMOTE -> AppIcons.Remote
     SettingsCategory.LANGUAGE -> AppIcons.Globe
     SettingsCategory.PARENTAL -> AppIcons.Lock
     SettingsCategory.UPDATES -> AppIcons.Refresh
@@ -118,7 +123,7 @@ private enum class Page(val title: String) {
     BACK("Back button on the groups menu"), STORAGE("Save recordings to"), IDLE("Back to TV when idle"), GUIDE_DAYS("Days of TV guide"),
     PLAYLIST("Playlist"),
     MOVIE_CATEGORIES("Movie categories"), SHOW_CATEGORIES("TV show categories"),
-    EPG_SOURCES("TV guide sources"), EPG_SOURCE("TV guide source"), PLAYLIST_EPG("TV guide sources"),
+    REMOTE_BUTTON("Remote button"), EPG_SOURCES("TV guide sources"), EPG_SOURCE("TV guide source"), PLAYLIST_EPG("TV guide sources"),
     GUIDE_REFRESH("Update interval"), GUIDE_PAST("Past days to keep"),
 }
 
@@ -146,6 +151,8 @@ fun SettingsScreen(
     var playlistId by rememberSaveable { mutableStateOf<String?>(null) }
     /** Source shown on the EPG_SOURCE page (null = adding a new one). */
     var epgSourceId by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Button shown on the REMOTE_BUTTON page. */
+    var remoteButton by rememberSaveable { mutableStateOf<String?>(null) }
     /** A new source added from a playlist's page is assigned to that playlist. */
     var epgForPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     /** Sub-page to go back to (a source opened from the sources list or a playlist's guides). */
@@ -254,6 +261,14 @@ fun SettingsScreen(
                     Page.EPG_SOURCES -> EpgSourcesPage(settings) { openSource(it, Page.EPG_SOURCES) }
                     Page.PLAYLIST_EPG -> PlaylistEpgPage(settings, vm, playlistId, onSource = { openSource(it, Page.PLAYLIST_EPG) }, onClose = { closePage() })
                     Page.EPG_SOURCE -> EpgSourcePage(settings, vm, epgSourceId, epgForPlaylist, onClose = { closePage() })
+                    Page.REMOTE_BUTTON -> remoteButton?.let { runCatching { RemoteButton.valueOf(it) }.getOrNull() }?.let { b ->
+                        PageHeader(b.label, tr("While watching TV full screen. Default: {}").replace("{}", tr(b.defaultLabel())))
+                        ChoiceList(
+                            options = RemoteAction.entries.map { it.name to (if (it == RemoteAction.DEFAULT) tr("Default") + " – " + tr(b.defaultLabel()) else it.label) },
+                            selected = (settings.remoteMap[b] ?: RemoteAction.DEFAULT).name,
+                            onSelect = { vm.setRemoteAction(b, RemoteAction.valueOf(it)); closePage() },
+                        )
+                    }
                     else -> SubPage(current, settings, vm, onClose = { closePage() }, onOpen = { p ->
                         // Playlist → TV guide sources comes back to the playlist.
                         if (p == Page.PLAYLIST_EPG || p == Page.DNS_BACKUP) pageBack = current
@@ -284,6 +299,10 @@ fun SettingsScreen(
                         SettingsCategory.NETWORK -> NetworkSettingsList(settings, vm) { openPage(it) }
                         SettingsCategory.RECORDINGS -> RecordingSettings(settings, vm, onOpenRecordings) { openPage(it) }
                         SettingsCategory.STARTUP -> StartupSettings(settings, vm, onExit) { openPage(it) }
+                        SettingsCategory.REMOTE -> RemoteSettings(settings, vm) { button ->
+                            remoteButton = button.name
+                            openPage(Page.REMOTE_BUTTON)
+                        }
                         SettingsCategory.LANGUAGE -> {
                             val ctx = androidx.compose.ui.platform.LocalContext.current
                             val languages = remember { I18n.available(ctx) }
@@ -370,7 +389,7 @@ private fun PlaylistSettings(
     SettingCard(
         title = "Reload automatically",
         description = "Fetch the latest channels and guide in the background",
-        value = refreshLabel(settings.refreshHours).substringBefore(" ("),
+        value = if (settings.refreshMinutes > 0) minutesText(settings.refreshMinutes) else refreshLabel(settings.refreshHours).substringBefore(" ("),
         onClick = { openPage(Page.REFRESH) },
     )
     if (settings.playlists.isNotEmpty()) {
@@ -598,7 +617,7 @@ private fun PlaylistEpgPage(settings: AppSettings, vm: TvViewModel, playlistId: 
                 },
             )
         }
-        if (p.type == SourceType.XTREAM || p.type == SourceType.STALKER) SettingCard(
+        if (p.type == SourceType.STALKER) SettingCard(
             title = "Fill gaps from the server's guide",
             description = "Channels the sources above don't cover get their listings from the provider's server, one channel at a time",
             toggle = p.useProviderGuide,
@@ -937,6 +956,27 @@ private fun ParentalSettings(settings: AppSettings, vm: TvViewModel) {
     )
 }
 
+/** Settings → Remote control: each button and what it does while watching TV, like TiviMate. */
+@Composable
+private fun RemoteSettings(settings: AppSettings, vm: TvViewModel, onButton: (RemoteButton) -> Unit) {
+    InfoCard("While watching TV", "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons.")
+    RemoteButton.entries.forEach { b ->
+        val action = settings.remoteMap[b]
+        SettingCard(
+            title = b.label,
+            description = if (action == null) tr("Default: {}").replace("{}", tr(b.defaultLabel())) else null,
+            value = action?.label ?: "Default",
+            highlight = action != null,
+            onClick = { onButton(b) },
+        )
+    }
+    if (settings.remoteMap.isNotEmpty()) SettingCard(
+        title = "Reset all buttons",
+        description = "Every button goes back to what it normally does",
+        onClick = { vm.resetRemote() },
+    )
+}
+
 @Composable
 private fun StartupSettings(settings: AppSettings, vm: TvViewModel, onExit: () -> Unit, openPage: (Page) -> Unit) {
     val context = LocalContext.current
@@ -1052,6 +1092,32 @@ private fun AboutSettings(vm: TvViewModel) {
     InfoCard("Audio decoding", "Box decoders, plus bundled FFmpeg for Dolby Digital, DD+, DTS and TrueHD")
     InfoCard("Source code", "github.com/Axon07/Channelbox · free and open source under GPL-3.0")
     InfoCard("Channels", "Channelbox is only a player – channels come from your own TV service")
+    // "It keeps closing": the last crash, to share with the developer.
+    val context = LocalContext.current
+    var crash by remember { mutableStateOf(io.github.axon07.channelbox.system.CrashLog.read(context)) }
+    crash?.let { report ->
+        SettingCard(
+            title = "Last crash",
+            description = report.lineSequence().take(6).joinToString("\n"),
+            value = "Share",
+            onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_SUBJECT, "Channelbox crash report")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, report)
+                runCatching { context.startActivity(android.content.Intent.createChooser(send, null)) }
+                    .onFailure { Toast.makeText(context, tr("Nothing on this device can share text – take a photo of this screen instead"), Toast.LENGTH_LONG).show() }
+            },
+        )
+        SettingCard(
+            title = "Clear crash report",
+            description = "Remove it once it's been sent",
+            onClick = {
+                io.github.axon07.channelbox.system.CrashLog.clear(context)
+                crash = null
+            },
+        )
+    }
 }
 
 // ---- Sub-pages with text fields ---------------------------------------------------------------------
@@ -1353,7 +1419,7 @@ private fun SubPage(
                 onSelect = { vm.setGuidePastHours(it.toInt()); onClose() },
             )
         }
-        Page.EPG_SOURCES, Page.EPG_SOURCE, Page.PLAYLIST_EPG -> Unit // shown by SettingsScreen
+        Page.EPG_SOURCES, Page.EPG_SOURCE, Page.PLAYLIST_EPG, Page.REMOTE_BUTTON -> Unit // shown by SettingsScreen
         Page.IDLE -> {
             PageHeader("Back to TV when idle", "If the guide, channel list or a menu is left open with no button pressed, go back to the channel that's playing.")
             ChoiceList(
@@ -1443,11 +1509,40 @@ private fun SubPage(
         }
         Page.REFRESH -> {
             PageHeader("Reload automatically", "How often to fetch the latest channels and programme guide in the background.")
+            var custom by remember { mutableStateOf(settings.refreshMinutes > 0) }
             ChoiceList(
-                options = REFRESH_CHOICES.map { it.toString() to refreshLabel(it).substringBefore(" (") },
-                selected = settings.refreshHours.toString(),
-                onSelect = { vm.setRefreshHours(it.toInt()); onClose() },
+                options = REFRESH_CHOICES.map { it.toString() to refreshLabel(it).substringBefore(" (") } +
+                    ("custom" to if (settings.refreshMinutes > 0) tr("Custom – {}").replace("{}", minutesText(settings.refreshMinutes)) else tr("Custom…")),
+                selected = if (custom) "custom" else settings.refreshHours.toString(),
+                onSelect = {
+                    if (it == "custom") custom = true
+                    else {
+                        vm.setRefreshHours(it.toInt())
+                        onClose()
+                    }
+                },
             )
+            if (custom) {
+                // Any number of minutes, for playlists whose links expire (e.g. every 39 minutes).
+                var text by remember { mutableStateOf(settings.refreshMinutes.takeIf { it > 0 }?.toString().orEmpty()) }
+                Spacer(Modifier.height(12.dp))
+                TvTextField("Reload every … minutes (1 or more)", text, { v -> text = v.filter { it.isDigit() }.take(5) }, keyboardType = KeyboardType.Number)
+                InfoCard(
+                    "Short intervals",
+                    "Under 6 hours only the channel list is reloaded (the TV guide keeps its own update interval). Under 15 minutes it happens while Channelbox is open – Android doesn't run background work that often.",
+                )
+                Spacer(Modifier.height(10.dp))
+                ButtonRow(
+                    "Save" to {
+                        val m = text.toIntOrNull()
+                        if (m == null || m < 1) Toast.makeText(context, tr("Type a number of minutes, 1 or more"), Toast.LENGTH_LONG).show()
+                        else {
+                            vm.setRefreshMinutes(m)
+                            onClose()
+                        }
+                    },
+                )
+            }
         }
         Page.BACK -> {
             PageHeader("Back button on the groups menu", "Back goes TV → guide → groups menu. This is what the next press does.")
@@ -2006,3 +2101,11 @@ private val BUFFER_CHOICES = listOf(
     "large" to "Large",
     "xlarge" to "Very large – for shaky connections",
 )
+
+/** "Every minute", "Every 39 minutes", "Every 2 h 30 min" – translated. */
+private fun minutesText(minutes: Int): String = when {
+    minutes == 1 -> tr("Every minute")
+    minutes < 60 -> tr("Every {} minutes").replace("{}", minutes.toString())
+    minutes % 60 == 0 -> tr("Every {} hours").replace("{}", (minutes / 60).toString())
+    else -> tr("Every {} h {} min").replaceFirst("{}", (minutes / 60).toString()).replaceFirst("{}", (minutes % 60).toString())
+}

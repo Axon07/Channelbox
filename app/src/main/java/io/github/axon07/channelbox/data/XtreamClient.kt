@@ -99,7 +99,12 @@ class XtreamClient(private val http: OkHttpClient) {
     }
 
     suspend fun load(login: Login): ParsedPlaylist {
-        val auth = getJson(login.api()) as? JsonObject
+        val auth = try {
+            getJson(login.api())
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // A web page instead of the login answer: wrong address, or something in between blocking it.
+            throw IOException("The server didn't answer like an Xtream Codes server – check the server address (e.g. http://example.com:8080)")
+        } as? JsonObject
             ?: throw IOException("Login failed – check the server, username and password")
         val userInfo = auth["user_info"] as? JsonObject
         if (userInfo == null || userInfo.str("auth") == "0") {
@@ -285,39 +290,6 @@ class XtreamClient(private val http: OkHttpClient) {
         }
     }
 
-    /** One programme from the server's own guide. Times are epoch millis, UTC. */
-    data class Showing(val start: Long, val stop: Long, val title: String, val description: String?)
-
-    /**
-     * The server's own guide for one live channel (player_api get_simple_data_table) – what
-     * Xtream apps fall back to when xmltv.php is empty, broken or doesn't list the channel.
-     * Titles and descriptions come base64-encoded on most servers, plain on a few.
-     */
-    suspend fun guide(login: Login, streamId: String): List<Showing> {
-        val root = getJson(login.api("get_simple_data_table", "&stream_id=" + URLEncoder.encode(streamId, "UTF-8")))
-        val list = ((root as? JsonObject)?.get("epg_listings") as? JsonArray) ?: return emptyList()
-        return list.mapNotNull { e ->
-            val o = e as? JsonObject ?: return@mapNotNull null
-            val start = o.str("start_timestamp")?.toLongOrNull()?.times(1000) ?: return@mapNotNull null
-            val stop = (o.str("stop_timestamp") ?: o.str("end_timestamp"))?.toLongOrNull()?.times(1000) ?: return@mapNotNull null
-            if (stop <= start) return@mapNotNull null
-            val title = decode64(o.str("title")).takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            Showing(start, stop, title, decode64(o.str("description")).takeIf { it.isNotBlank() })
-        }
-    }
-
-    private fun decode64(s: String?): String {
-        val v = s?.trim().orEmpty()
-        if (v.isEmpty()) return ""
-        if (!Regex("^[A-Za-z0-9+/=\\s]+$").matches(v)) return v
-        return runCatching {
-            val bytes = java.util.Base64.getMimeDecoder().decode(v)
-            val text = String(bytes, Charsets.UTF_8)
-            // Plain words that happen to look like base64 decode to junk: keep those as they are.
-            if (text.any { it == '\uFFFD' || (it < ' ' && it != '\n' && it != '\r' && it != '\t') }) v else text.trim()
-        }.getOrDefault(v)
-    }
-
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     private suspend fun getJson(url: String): JsonElement =
         http.download(url) { Json.decodeFromStream(JsonElement.serializer(), it) }
@@ -330,7 +302,12 @@ class XtreamClient(private val http: OkHttpClient) {
 
 /** "HTTP://Example.COM:8080/path/" → "http://example.com:8080/path"; adds http:// when missing. */
 internal fun normalizeServer(server: String): String {
-    val raw = server.trim().trimEnd('/')
+    // A whole link pasted into the Server box (…/player_api.php?username=…, …/get.php?…,
+    // …/xmltv.php…, …/c/): keep just the server part.
+    var raw = server.trim().substringBefore('?').substringBefore('#').trimEnd('/')
+    for (end in listOf("/player_api.php", "/panel_api.php", "/get.php", "/xmltv.php", "/c", "/stalker_portal")) {
+        if (raw.endsWith(end, ignoreCase = true)) raw = raw.dropLast(end.length).trimEnd('/')
+    }
     val m = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/]*)(.*)$""").find(raw)
     return if (m != null) {
         val (scheme, host, rest) = m.destructured

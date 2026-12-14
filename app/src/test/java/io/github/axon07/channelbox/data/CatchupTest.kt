@@ -92,4 +92,16 @@ class CatchupTest {
         assertEquals("http://h/b-{utc}.ts", b.catchupSource)
         assertEquals(7, b.catchupDays)
     }
+
+    @Test
+    fun rewoundLiveAsksPastNow() {
+        val now = 1_795_000_000_000L
+        val start = now - 120_000L // rewound two minutes
+        val end = now + 3 * 3_600_000L
+        val live = "http://h:80/u/p/42.ts"
+        // A programme (or old behaviour): only up to now – a two-minute part.
+        assertTrue(Catchup.buildUrl(live, "xc", null, start, end, now)!!.contains("/timeshift/u/p/2/"))
+        // Rewound live TV: the whole span, so it keeps playing behind live.
+        assertTrue(Catchup.buildUrl(live, "xc", null, start, end, now, openEnded = true)!!.contains("/timeshift/u/p/182/"))
+    }
 }

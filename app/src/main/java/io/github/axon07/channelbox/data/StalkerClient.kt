@@ -30,6 +30,8 @@ data class StalkerAccount(
     val serial: String = "",
     val deviceId1: String = "",
     val deviceId2: String = "",
+    /** The MAG model to present as (for providers that registered a particular box). */
+    val model: String = StalkerClient.DEFAULT_MODEL,
 )
 
 /** Something the portal said no to, in words the user can act on. */
@@ -57,6 +59,16 @@ class StalkerClient(
     val account: StalkerAccount,
     private val timeZone: String = defaultTimeZone(),
 ) {
+    // ---- The box it presents itself as ---------------------------------------------------------
+
+    private val model = account.model.trim().ifEmpty { DEFAULT_MODEL }
+    /** Newer boxes (MAG3xx, 4xx, 5xx) run newer firmware and say so. */
+    private val newer = model.removePrefix("MAG").take(1).let { it == "3" || it == "4" || it == "5" }
+    private val userAgent = if (newer) MAG_USER_AGENT_NEW else MAG_USER_AGENT
+    private val xUserAgent = "Model: $model; Link: Ethernet"
+    private val version = if (newer) MAG_VERSION_NEW else MAG_VERSION
+    private val imageVersion = if (newer) "220" else "218"
+
     val mac: String = normalizeMac(account.mac)
 
     /** The API address that answered (…/server/load.php or …/portal.php). */
@@ -139,12 +151,12 @@ class StalkerClient(
         val metrics = buildString {
             append("{\"mac\":\"").append(mac).append('"')
             if (account.serial.isNotBlank()) append(",\"sn\":\"").append(account.serial.trim()).append('"')
-            append(",\"model\":\"MAG250\",\"type\":\"STB\",\"uid\":\"\",\"random\":\"").append(random).append("\"}")
+            append(",\"model\":\"").append(model).append("\",\"type\":\"STB\",\"uid\":\"\",\"random\":\"").append(random).append("\"}")
         }
         val params = linkedMapOf(
             "type" to "stb", "action" to "get_profile", "hd" to "1",
-            "ver" to MAG_VERSION, "num_banks" to "2", "stb_type" to "MAG250", "client_type" to "STB",
-            "image_version" to "218", "video_out" to "hdmi", "hw_version" to "1.7-BD-00",
+            "ver" to version, "num_banks" to "2", "stb_type" to model, "client_type" to "STB",
+            "image_version" to imageVersion, "video_out" to "hdmi", "hw_version" to "1.7-BD-00",
             "not_valid_token" to if (notValid) "1" else "0",
             "auth_second_step" to if (secondStep) "1" else "0",
             "metrics" to metrics,
@@ -255,8 +267,8 @@ class StalkerClient(
     /** Headers a MAG box sends to its portal. */
     private fun apiHeaders(withToken: Boolean): Map<String, String> {
         val h = linkedMapOf(
-            "User-Agent" to MAG_USER_AGENT,
-            "X-User-Agent" to MAG_X_USER_AGENT,
+            "User-Agent" to userAgent,
+            "X-User-Agent" to xUserAgent,
             "Cookie" to cookie(),
             "Accept" to "*/*",
             "Referer" to referer(),
@@ -604,7 +616,7 @@ class StalkerClient(
         val portalHost = runCatching { URI(endpoint ?: candidates(account.portalUrl).first()).host }.getOrNull()
         val host = runCatching { URI(url).host }.getOrNull()
         if (portalHost == null || host == null || !host.equals(portalHost, ignoreCase = true)) return emptyMap()
-        val h = linkedMapOf("User-Agent" to MAG_USER_AGENT, "X-User-Agent" to MAG_X_USER_AGENT, "Cookie" to cookie(), "Referer" to referer())
+        val h = linkedMapOf("User-Agent" to userAgent, "X-User-Agent" to xUserAgent, "Cookie" to cookie(), "Referer" to referer())
         token?.let { h["Authorization"] = "Bearer $it" }
         if (account.serial.isNotBlank()) h["SN"] = account.serial.trim()
         return h
@@ -637,6 +649,21 @@ class StalkerClient(
     }
 
     companion object {
+        const val DEFAULT_MODEL = "MAG250"
+
+        /** MAG models to choose from (Stalker playlist → Device model). */
+        val MODELS = listOf(
+            "MAG200", "MAG245", "MAG245D", "MAG250", "MAG254", "MAG255", "MAG256", "MAG257", "MAG260", "MAG270", "MAG275",
+            "MAG322", "MAG323", "MAG324", "MAG349", "MAG350", "MAG351", "MAG352",
+            "MAG410", "MAG420", "MAG424", "MAG424A", "MAG425", "MAG425A", "MAG520", "MAG522", "MAG524", "AuraHD",
+        )
+
+        private const val MAG_USER_AGENT_NEW =
+            "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 4 rev: 2721 Mobile Safari/533.3"
+        private const val MAG_VERSION_NEW =
+            "ImageDescription: 0.2.18-r23-324; ImageDate: Wed Oct 31 15:22:54 EEST 2018; PORTAL version: 5.6.0; " +
+                "API Version: JS API version: 343; STB API version: 146; Player Engine version: 0x58c"
+
         const val MAG_USER_AGENT =
             "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3"
         const val MAG_X_USER_AGENT = "Model: MAG250; Link: Ethernet"

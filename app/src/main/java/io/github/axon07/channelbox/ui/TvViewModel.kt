@@ -7,6 +7,7 @@ import io.github.axon07.channelbox.container
 import io.github.axon07.channelbox.data.AppSettings
 import io.github.axon07.channelbox.data.BackAction
 import io.github.axon07.channelbox.data.REFRESH_CHOICES
+import io.github.axon07.channelbox.data.QUICK_RELOAD_MINUTES
 import io.github.axon07.channelbox.system.RefreshWorker
 import io.github.axon07.channelbox.data.ChannelEntity
 import io.github.axon07.channelbox.data.ProgramEntity
@@ -1003,10 +1004,15 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGuideRefreshHours(hours: Int) = viewModelScope.launch {
         c.settings.setGuideRefreshHours(hours)
-        RefreshWorker.schedule(getApplication<Application>(), c.settings.current().refreshHours, hours)
+        RefreshWorker.schedule(getApplication<Application>(), c.settings.current().reloadEveryMinutes, hours)
     }
 
     fun setGuideOnStart(on: Boolean) = viewModelScope.launch { c.settings.setGuideOnStart(on) }
+
+    fun setRemoteAction(button: io.github.axon07.channelbox.data.RemoteButton, action: io.github.axon07.channelbox.data.RemoteAction) =
+        viewModelScope.launch { c.settings.setRemoteAction(button, action) }
+
+    fun resetRemote() = viewModelScope.launch { c.settings.resetRemote() }
 
     fun setGuideWithPlaylists(on: Boolean) = viewModelScope.launch { c.settings.setGuideWithPlaylists(on) }
 
@@ -1327,6 +1333,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // leaving the guide on an empty group ("No channels in this group").
         viewModelScope.launch {
             filters.collect { fs ->
+                pendingFilter?.let { want -> if (want in fs) { _filter.value = want; pendingFilter = null } }
                 val f = _filter.value
                 if (f != ChannelFilter.All && f !in fs && allChannels.value.isNotEmpty()) _filter.value = ChannelFilter.All
             }
@@ -1369,6 +1376,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 val cur = _current.value ?: return@collect
                 val fresh = list.firstOrNull { it.id == cur.id } ?: return@collect
                 if (fresh != cur) _current.value = fresh
+                // Links with a token that expires: the next reconnect uses the new one.
+                if (fresh.streamUrl != cur.streamUrl) player.updateLiveSource(StreamSpecs.from(fresh)) // ignored while rewound
             }
         }
         player.storageSettings = { settings.value?.storage ?: StorageSettings() }
@@ -1405,13 +1414,17 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             val autoPlay = s.playLastOnStart
             // Play the channel from last time straight away, from what was saved
             // when it was tuned – before reading the channel list or reloading the playlist.
-            if (autoPlay) startLastChannel(s)
+            if (autoPlay) {
+                restoreFilter()
+                startLastChannel(s)
+            }
             val hasChannels = repo.hasChannels()
             if (hasChannels && autoPlay) ensurePlaying()
             // Clean up after playlists removed in an older version (or while a reload was running) –
             // after the channel is on, so it never delays the picture.
             runCatching { repo.dropRemovedPlaylists() }
-            val stale = s.refreshHours > 0 && System.currentTimeMillis() - s.lastRefresh > s.refreshHours * HOUR
+            startQuickReloads()
+            val stale = s.reloadEveryMinutes > 0 && System.currentTimeMillis() - s.lastRefresh > s.reloadEveryMinutes * 60_000L
             // Give the channel a few seconds to start before the reload downloads the playlist:
             // on one-connection accounts the two would fight over the connection.
             if (stale && hasChannels && _current.value != null) delay(10_000)
@@ -1419,7 +1432,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 val ready: suspend () -> Unit = {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (autoPlay) ensurePlaying() }
                 }
-                if (repo.refresh(ready) && autoPlay) ensurePlaying()
+                val quick = hasChannels && s.refreshMinutes in 1 until QUICK_RELOAD_MINUTES
+                if (repo.refresh(ready, quick = quick) && autoPlay) ensurePlaying()
             } else {
                 // "Update when the app starts", or the guide's own interval has passed.
                 val guideStale = s.guideRefreshHours > 0 && System.currentTimeMillis() - s.lastGuideRefresh > s.guideRefreshHours * HOUR
@@ -1596,17 +1610,45 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             while (_shift.value != null) {
                 delay(1_000)
                 val st = _shift.value ?: break
-                if (st.onBuffer && !st.paused && player.exo.playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                    val ch = _current.value
-                    if (st.archiveFrom != null && ch != null && System.currentTimeMillis() - st.archiveTo > 90_000) {
-                        openArchive(ch, st.archiveTo, paused = false)
-                    } else {
+                if (!st.onBuffer || st.paused) continue
+                val exo = player.exo
+                val ended = exo.playbackState == androidx.media3.common.Player.STATE_ENDED
+                // A dropped connection mid-archive stops the player with an error (it doesn't retry
+                // on-demand streams by itself).
+                val failed = exo.playbackState == androidx.media3.common.Player.STATE_IDLE && exo.playerError != null
+                if (!ended && !failed) continue
+                val ch = _current.value
+                val from = st.archiveFrom
+                if (from == null || ch == null) {
+                    goLive()
+                    continue
+                }
+                // Many providers (most Xtream servers) only send the archive up to the moment it was
+                // asked for, so a part rewound a little ends after a few seconds. Ask for the next
+                // part from where this one stopped and keep playing behind live – only rejoin live
+                // when it has really caught up, or the archive keeps giving nothing.
+                val reached = from + exo.currentPosition
+                val behind = System.currentTimeMillis() - reached
+                val played = reached - st.startedAt
+                emptyParts = if (played < 4_000) emptyParts + 1 else 0
+                when {
+                    behind < ARCHIVE_CAUGHT_UP -> goLive()
+                    emptyParts >= 3 -> {
+                        showToast("The provider's archive stops here – back to live")
                         goLive()
+                    }
+                    else -> {
+                        // A part that gave almost nothing: give the provider a moment to record more.
+                        if (emptyParts > 0) delay(2_000L * emptyParts)
+                        if (_shift.value?.startedAt == st.startedAt) openArchive(ch, reached, paused = false, quiet = true)
                     }
                 }
             }
         }
     }
+
+    /** Archive parts in a row that played next to nothing (the provider has nothing more yet). */
+    private var emptyParts = 0
 
     // ---- Rewinding live TV through the provider's archive (catch-up) ------------------------
 
@@ -1650,6 +1692,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             goLive()
             return
         }
+        emptyParts = 0
         val st = _shift.value
         val from = System.currentTimeMillis() - behind
         val start = st?.archiveFrom
@@ -1660,13 +1703,22 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         openArchive(ch, from, paused = st?.paused == true)
     }
 
+    /** Closer than this to live when an archive part ends: rejoin live instead of asking for more. */
+    private val ARCHIVE_CAUGHT_UP = 8_000L
+
+    /** How far past "now" a rewound archive part is asked for. */
+    private val ARCHIVE_AHEAD = 3 * 60 * 60_000L
+
     /** Plays the channel from the provider's archive, starting at wall-clock time [from]. */
-    private fun openArchive(ch: ChannelEntity, from: Long, paused: Boolean) {
+    private fun openArchive(ch: ChannelEntity, from: Long, paused: Boolean, quiet: Boolean = false) {
         // Archive links are per minute on most providers (Xtream): open at the minute, then seek.
         val start = from - from % 60_000
-        val end = maxOf(System.currentTimeMillis(), start + 60_000)
+        // Ask for well past "now": the provider keeps recording, so the rewound picture keeps
+        // playing behind live. (Asking only up to "now" gave a part a minute or two long when
+        // rewound a little – it ended after a few seconds and jumped back to live.)
+        val end = System.currentTimeMillis() + ARCHIVE_AHEAD
         val live = StreamSpecs.from(ch)
-        val url = Catchup.buildUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, start, end)
+        val url = Catchup.buildUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, start, end, openEnded = true)
         if (url == null) {
             showToast("Catch-up isn't available for this channel")
             goLive()
@@ -1681,7 +1733,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             archiveFrom = start, archiveTo = end,
         )
         watchShift()
-        showBanner()
+        // Carrying on into the next archive part happens without the info banner popping up.
+        if (!quiet) showBanner()
     }
 
     // ---- Playback -------------------------------------------------------------------------
@@ -1719,7 +1772,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             previous = _current.value
             _current.value = channel
             player.play(StreamSpecs.from(channel))
-            viewModelScope.launch { c.settings.setLastChannel(channel) }
+            val list = _filter.value
+            viewModelScope.launch {
+                c.settings.setLastChannel(channel)
+                // Next start opens it in the same list (e.g. Favourites), so ▲/▼ go through that list.
+                c.settings.setLastFilter(encodeFilter(list))
+            }
         } else if (!player.isLive) {
             player.play(StreamSpecs.from(channel))
         }
@@ -1758,6 +1816,37 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         tune(p)
+    }
+
+    /** A group from last time, applied once the groups are known (they come with the channel list). */
+    private var pendingFilter: ChannelFilter? = null
+
+    private fun encodeFilter(f: ChannelFilter): String = when (f) {
+        ChannelFilter.All -> "all"
+        ChannelFilter.Favorites -> "fav"
+        is ChannelFilter.Source -> "src\u0001${f.id}\u0001${f.name}"
+        is ChannelFilter.Group -> "grp\u0001${f.playlistId.orEmpty()}\u0001${f.name}"
+    }
+
+    private fun decodeFilter(code: String?): ChannelFilter? {
+        code ?: return null
+        val p = code.split('\u0001')
+        return when (p[0]) {
+            "all" -> ChannelFilter.All
+            "fav" -> ChannelFilter.Favorites
+            "src" -> if (p.size == 3) ChannelFilter.Source(p[1], p[2]) else null
+            "grp" -> if (p.size == 3) ChannelFilter.Group(p[2], p[1].ifEmpty { null }) else null
+            else -> null
+        }
+    }
+
+    /** Opens the channel list the last channel was played from (Favourites, a group…). */
+    private suspend fun restoreFilter() {
+        val f = decodeFilter(c.settings.lastFilter()) ?: return
+        when (f) {
+            ChannelFilter.All, ChannelFilter.Favorites -> _filter.value = f
+            else -> if (f in filters.value) _filter.value = f else pendingFilter = f
+        }
     }
 
     /** Plays the channel saved last time, without waiting for anything else. */
@@ -1812,12 +1901,14 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Lists, guide, favourites ---------------------------------------------------------
 
     fun setFilter(filter: ChannelFilter) {
+        pendingFilter = null
         _filter.value = filter
     }
 
     fun cycleFilter(delta: Int) {
         val list = filters.value
         val index = list.indexOf(_filter.value).coerceAtLeast(0)
+        pendingFilter = null
         _filter.value = list[(index + delta).mod(list.size)]
     }
 
@@ -1959,8 +2050,40 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun setBackAction(action: BackAction) = viewModelScope.launch { c.settings.setBackAction(action) }
 
     fun setRefreshHours(hours: Int) = viewModelScope.launch {
+        c.settings.setRefreshMinutes(0)
         c.settings.setRefreshHours(hours)
-        RefreshWorker.schedule(getApplication<Application>(), hours, c.settings.current().guideRefreshHours)
+        RefreshWorker.schedule(getApplication<Application>(), hours * 60, c.settings.current().guideRefreshHours)
+    }
+
+    /** "Custom" reload interval in minutes (e.g. a playlist whose links expire every 39 minutes). */
+    fun setRefreshMinutes(minutes: Int) = viewModelScope.launch {
+        c.settings.setRefreshMinutes(minutes)
+        RefreshWorker.schedule(getApplication<Application>(), c.settings.current().reloadEveryMinutes, c.settings.current().guideRefreshHours)
+        startQuickReloads()
+    }
+
+    private var quickReloads: Job? = null
+
+    /**
+     * Custom intervals shorter than Android's 15-minute minimum for background work: the app
+     * reloads the channel list itself while it's open.
+     */
+    private fun startQuickReloads() {
+        quickReloads?.cancel()
+        quickReloads = viewModelScope.launch {
+            while (true) {
+                val s = c.settings.current()
+                val every = s.reloadEveryMinutes
+                if (s.refreshMinutes <= 0 || every <= 0 || every >= 15) break
+                val wait = s.lastRefresh + every * 60_000L - System.currentTimeMillis()
+                if (wait > 0) delay(wait)
+                if (c.settings.current().refreshMinutes != s.refreshMinutes) continue
+                if (refreshState.value !is RefreshState.Running) {
+                    repo.refresh(quick = true)
+                    if (c.settings.current().lastRefresh < System.currentTimeMillis() - 30_000) delay(60_000) // failed: don't hammer
+                }
+            }
+        }
     }
 
     /** Steps through 6 h → 12 h → 24 h → 48 h → off. */
@@ -1968,7 +2091,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val index = REFRESH_CHOICES.indexOf(currentHours)
         val next = REFRESH_CHOICES[(index + 1).mod(REFRESH_CHOICES.size)]
         c.settings.setRefreshHours(next)
-        RefreshWorker.schedule(getApplication<Application>(), next, c.settings.current().guideRefreshHours)
+        c.settings.setRefreshMinutes(0)
+        RefreshWorker.schedule(getApplication<Application>(), next * 60, c.settings.current().guideRefreshHours)
     }
 
     companion object {

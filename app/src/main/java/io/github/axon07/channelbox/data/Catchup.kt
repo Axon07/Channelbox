@@ -33,6 +33,12 @@ object Catchup {
         startMs: Long,
         endMs: Long,
         nowMs: Long = System.currentTimeMillis(),
+        /**
+         * Watching behind live (rewound live TV): ask for the whole span up to [endMs] even though
+         * it's partly in the future, so the archive keeps playing while the provider records,
+         * instead of ending where "now" was when it was opened.
+         */
+        openEnded: Boolean = false,
     ): String? {
         val t = type?.trim()?.lowercase().orEmpty()
         val src = source?.trim().orEmpty()
@@ -51,7 +57,7 @@ object Catchup {
             t == "default" -> url + (if ('?' in url) "&" else "?") + "utc={utc}&lutc={lutc}"
             else -> return null
         }
-        return format(template, startMs / 1000, endMs / 1000, nowMs / 1000) + headers
+        return format(template, startMs / 1000, endMs / 1000, nowMs / 1000, openEnded) + headers
     }
 
     private val flussonicRegex = Regex("""^(https?://[^/]+)/(.*)/([^/?]*)(\?.*)?$""")
@@ -79,10 +85,10 @@ object Catchup {
     private val tzToken = Regex("""\{tz=([^}]*)\}""")
     private val divided = Regex("""\$?\{(duration|offset):(\d+)\}""")
 
-    fun format(template: String, start: Long, end: Long, now: Long): String {
+    fun format(template: String, start: Long, end: Long, now: Long, openEnded: Boolean = false): String {
         val zone = tzToken.find(template)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
         var s = template.replace(tzToken, "")
-        val duration = (minOf(end, now) - start).coerceAtLeast(0)
+        val duration = ((if (openEnded) end else minOf(end, now)) - start).coerceAtLeast(0)
         val offset = (now - start).coerceAtLeast(0)
         s = divided.replace(s) { m ->
             val value = if (m.groupValues[1] == "duration") duration else offset

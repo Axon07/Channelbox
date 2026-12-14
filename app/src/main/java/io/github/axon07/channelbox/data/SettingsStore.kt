@@ -41,6 +41,8 @@ data class Playlist(
     /** Stalker portal: the MAC address the provider registered, and optional box identity. */
     val mac: String = "",
     val serial: String = "",
+    /** Stalker: the MAG model to present as (some providers register a particular box). */
+    val stbModel: String = "",
     val deviceId1: String = "",
     val deviceId2: String = "",
     /** Use the guide the provider gives with the playlist (M3U url-tvg, Xtream xmltv.php, portal guide). */
@@ -49,6 +51,7 @@ data class Playlist(
     fun stalkerAccount() = StalkerAccount(
         portalUrl = xtServer, mac = mac, login = xtUser, password = xtPass,
         serial = serial, deviceId1 = deviceId1, deviceId2 = deviceId2,
+        model = stbModel.ifBlank { StalkerClient.DEFAULT_MODEL },
     )
 
     /** Name to show: the one the user gave, else the server's host name. */
@@ -71,7 +74,7 @@ data class Playlist(
             "id" to JsonPrimitive(id), "name" to JsonPrimitive(name), "type" to JsonPrimitive(type.name),
             "m3u" to JsonPrimitive(m3uUrl), "epg" to JsonPrimitive(epgUrl), "server" to JsonPrimitive(xtServer),
             "user" to JsonPrimitive(xtUser), "pass" to JsonPrimitive(xtPass), "enabled" to JsonPrimitive(enabled),
-            "vod" to JsonPrimitive(includeVod), "mac" to JsonPrimitive(mac), "sn" to JsonPrimitive(serial),
+            "vod" to JsonPrimitive(includeVod), "mac" to JsonPrimitive(mac), "sn" to JsonPrimitive(serial), "stb" to JsonPrimitive(stbModel),
             "dev1" to JsonPrimitive(deviceId1), "dev2" to JsonPrimitive(deviceId2),
             "providerGuide" to JsonPrimitive(useProviderGuide),
         )
@@ -89,7 +92,7 @@ data class Playlist(
                 m3uUrl = str("m3u"), epgUrl = str("epg"), xtServer = str("server"), xtUser = str("user"),
                 xtPass = str("pass"), enabled = (o["enabled"] as? JsonPrimitive)?.booleanOrNull ?: true,
                 includeVod = (o["vod"] as? JsonPrimitive)?.booleanOrNull ?: true,
-                mac = str("mac"), serial = str("sn"), deviceId1 = str("dev1"), deviceId2 = str("dev2"),
+                mac = str("mac"), serial = str("sn"), stbModel = str("stb"), deviceId1 = str("dev1"), deviceId2 = str("dev2"),
                 useProviderGuide = (o["providerGuide"] as? JsonPrimitive)?.booleanOrNull ?: true,
             )
         }
@@ -213,6 +216,17 @@ val REFRESH_CHOICES = listOf(6, 12, 24, 48, 0)
 
 fun refreshLabel(hours: Int) = if (hours <= 0) "Off (only when you choose Reload)" else "Every $hours hours"
 
+/** "Every 1 minute", "Every 39 minutes", "Every 2 h 30 min". */
+fun minutesLabel(minutes: Int): String = when {
+    minutes == 1 -> "Every minute"
+    minutes < 60 -> "Every $minutes minutes"
+    minutes % 60 == 0 -> "Every ${minutes / 60} hours"
+    else -> "Every ${minutes / 60} h ${minutes % 60} min"
+}
+
+/** Custom intervals shorter than this reload the channel list only (not the guide or movies). */
+const val QUICK_RELOAD_MINUTES = 6 * 60
+
 data class AppSettings(
     /** Every TV service, in lineup order. Enabled ones are merged into one channel list. */
     val playlists: List<Playlist> = emptyList(),
@@ -225,7 +239,11 @@ data class AppSettings(
     /** App language ("en" = English). */
     val language: String = "en",
     val refreshHours: Int = 12,
+    /** "Custom" reload interval in minutes (1 and up); 0 = use [refreshHours]. */
+    val refreshMinutes: Int = 0,
     val backAction: BackAction = BackAction.ASK_EXIT,
+    /** Settings → Remote control: buttons given another job while watching TV (others: default). */
+    val remoteMap: Map<RemoteButton, RemoteAction> = emptyMap(),
     val autoUpdateCheck: Boolean = true,
     /** Decode audio with FFmpeg even when the box has its own decoder (fixes silent channels on some boxes). */
     val preferSoftwareAudio: Boolean = false,
@@ -289,6 +307,9 @@ data class AppSettings(
     /** When movies & shows were last downloaded (they're reloaded less often than channels). */
     val lastVodRefresh: Long = 0L,
 ) {
+    /** Minutes between automatic reloads (Custom or the hour choice); 0 = off. */
+    val reloadEveryMinutes: Int get() = if (refreshMinutes > 0) refreshMinutes else refreshHours.coerceAtLeast(0) * 60
+
     /** False until at least one playlist has been added (first-run setup). */
     val hasSource: Boolean get() = playlists.isNotEmpty()
 }
@@ -315,6 +336,7 @@ class SettingsStore(private val context: Context) {
         val CAPTIONS_DEFAULT = booleanPreferencesKey("captions_by_default")
         val LANGUAGE = stringPreferencesKey("language")
         val LAST_CHANNEL = stringPreferencesKey("last_channel")
+        val LAST_FILTER = stringPreferencesKey("last_filter")
         val PLAY_LAST = booleanPreferencesKey("play_last_on_start")
         val SHOW_NUMBERS = booleanPreferencesKey("guide_show_numbers")
         val COLLAPSE_PLAYLISTS = booleanPreferencesKey("menu_collapse_playlists")
@@ -322,6 +344,8 @@ class SettingsStore(private val context: Context) {
         val LAST_VOD_REFRESH = longPreferencesKey("last_vod_refresh")
         val REFRESH_HOURS = intPreferencesKey("refresh_hours")
         val BACK_ACTION = stringPreferencesKey("back_action")
+        val REFRESH_MINUTES = intPreferencesKey("refresh_minutes")
+        val REMOTE_MAP = stringPreferencesKey("remote_map")
         val AUTO_UPDATE = booleanPreferencesKey("auto_update_check")
         val SOFTWARE_AUDIO = booleanPreferencesKey("prefer_software_audio")
         val SOFTWARE_VIDEO = booleanPreferencesKey("software_video")
@@ -412,6 +436,13 @@ class SettingsStore(private val context: Context) {
         captionsByDefault = this[Keys.CAPTIONS_DEFAULT] ?: false,
         language = this[Keys.LANGUAGE] ?: "en",
         refreshHours = this[Keys.REFRESH_HOURS] ?: 12,
+        refreshMinutes = this[Keys.REFRESH_MINUTES] ?: 0,
+        remoteMap = this[Keys.REMOTE_MAP].orEmpty().split(';').mapNotNull { pair ->
+            val (b, a) = pair.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
+            val button = runCatching { RemoteButton.valueOf(b) }.getOrNull() ?: return@mapNotNull null
+            val action = runCatching { RemoteAction.valueOf(a) }.getOrNull() ?: return@mapNotNull null
+            (button to action).takeIf { action != RemoteAction.DEFAULT }
+        }.toMap(),
         backAction = runCatching { BackAction.valueOf(this[Keys.BACK_ACTION] ?: "") }
             .getOrDefault(BackAction.ASK_EXIT),
         autoUpdateCheck = this[Keys.AUTO_UPDATE] ?: true,
@@ -679,6 +710,7 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun removePlaylist(id: String) {
+        current().playlists.firstOrNull { it.id == id }?.let { LocalPlaylist.delete(context, it.m3uUrl) }
         editPlaylists { list -> list.removeAll { it.id == id } }
         // Guides added only for that playlist go with it; shared ones just stop listing it.
         editEpgSources { list ->
@@ -705,6 +737,10 @@ class SettingsStore(private val context: Context) {
     suspend fun setCaptionsByDefault(on: Boolean) = context.dataStore.edit { it[Keys.CAPTIONS_DEFAULT] = on }
     suspend fun setLanguage(code: String) = context.dataStore.edit { it[Keys.LANGUAGE] = code }
     suspend fun setLastChannel(id: String) = context.dataStore.edit { it[Keys.LAST_CHANNEL] = id }
+
+    /** The channel list (All, Favourites, a playlist or a group) the last channel was played from. */
+    suspend fun setLastFilter(code: String) = context.dataStore.edit { it[Keys.LAST_FILTER] = code }
+    suspend fun lastFilter(): String? = context.dataStore.data.first()[Keys.LAST_FILTER]
 
     /**
      * The channel playing, saved whole, so the next start can play it straight away – before the
@@ -792,7 +828,20 @@ class SettingsStore(private val context: Context) {
         }
     }
     suspend fun setRefreshHours(hours: Int) = context.dataStore.edit { it[Keys.REFRESH_HOURS] = hours }
+    /** "Custom" reload interval; 0 goes back to the hour choices. */
+    suspend fun setRefreshMinutes(minutes: Int) = context.dataStore.edit { it[Keys.REFRESH_MINUTES] = minutes.coerceIn(0, 7 * 24 * 60) }
+
     suspend fun setBackAction(action: BackAction) = context.dataStore.edit { it[Keys.BACK_ACTION] = action.name }
+
+    /** Gives a remote button another job (DEFAULT = back to normal). */
+    suspend fun setRemoteAction(button: RemoteButton, action: RemoteAction) = context.dataStore.edit { prefs ->
+        val map = prefs[Keys.REMOTE_MAP].orEmpty().split(';').filter { it.isNotBlank() }
+            .associate { it.substringBefore('=') to it.substringAfter('=') }.toMutableMap()
+        if (action == RemoteAction.DEFAULT) map.remove(button.name) else map[button.name] = action.name
+        prefs[Keys.REMOTE_MAP] = map.entries.joinToString(";") { "${it.key}=${it.value}" }
+    }
+
+    suspend fun resetRemote() = context.dataStore.edit { it.remove(Keys.REMOTE_MAP) }
     suspend fun setPreferSoftwareAudio(on: Boolean) = context.dataStore.edit { it[Keys.SOFTWARE_AUDIO] = on }
     suspend fun setSoftwareVideo(on: Boolean) = context.dataStore.edit { it[Keys.SOFTWARE_VIDEO] = on }
     suspend fun setDolbyVision(mode: String) = context.dataStore.edit { it[Keys.DOLBY_VISION] = mode }

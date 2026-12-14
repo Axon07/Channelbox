@@ -304,6 +304,17 @@ class TvPlayer(
     fun play(stream: StreamSpec) = open(stream, onDemand = false)
 
     /** Catch-up programme: seekable, plays once. */
+    /**
+     * The live channel playing got a new link (a playlist whose links carry a token that expires):
+     * keep playing, but reconnect with the new link from now on – straight away if it's already
+     * failing.
+     */
+    fun updateLiveSource(stream: StreamSpec) {
+        val s = spec ?: return
+        if (onDemand || s.url == stream.url) return
+        if (_status.value is PlayerStatus.Error) play(stream) else spec = stream
+    }
+
     fun playOnDemand(stream: StreamSpec, startAt: Long = 0) = open(stream, onDemand = true, startAt = startAt)
 
     /** Where an on-demand video starts (kept while a portal link is being fetched). */
@@ -612,6 +623,9 @@ class TvPlayer(
      */
     private fun extractors(multi: Boolean): ExtractorsFactory = DefaultExtractorsFactory()
         .setTsExtractorMode(if (multi) TsExtractor.MODE_MULTI_PMT else TsExtractor.MODE_SINGLE_PMT)
+        // Lets a rewound archive (.ts, often without an index) open at the exact second instead
+        // of the start of the minute the provider's link points to.
+        .setConstantBitrateSeekingEnabled(true)
 
     /** Program a track belongs to: MPEG-TS track ids are "program/PID". */
     private fun programOf(group: Tracks.Group): Int? {
