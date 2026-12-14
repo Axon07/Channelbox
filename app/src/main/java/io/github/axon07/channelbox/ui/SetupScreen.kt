@@ -116,6 +116,8 @@ fun SetupScreen(
     // Stalker portal: the portal URL is kept in [server]; the login is optional.
     var mac by rememberSaveable { mutableStateOf(initial?.mac.orEmpty()) }
     var serial by rememberSaveable { mutableStateOf(initial?.serial.orEmpty()) }
+    var stbModel by rememberSaveable { mutableStateOf(initial?.stbModel?.ifBlank { null } ?: io.github.axon07.channelbox.data.StalkerClient.DEFAULT_MODEL) }
+    var pickModel by remember { mutableStateOf(false) }
     var deviceId1 by rememberSaveable { mutableStateOf(initial?.deviceId1.orEmpty()) }
     var deviceId2 by rememberSaveable { mutableStateOf(initial?.deviceId2.orEmpty()) }
     var moreStalker by rememberSaveable {
@@ -216,6 +218,22 @@ fun SetupScreen(
                             }
                             TvTextField("Username – only if your provider gave you one", user, { user = it })
                             TvTextField("Password – only if your provider gave you one", pass, { pass = it }, password = true)
+                            // Some providers only accept the box model they registered (e.g. a MAG254).
+                            QuietButton(tr("Device model: {}").replace("{}", stbModel) + if (pickModel) "  ▴" else "  ▾") { pickModel = !pickModel }
+                            if (pickModel) {
+                                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    io.github.axon07.channelbox.data.StalkerClient.MODELS.forEach { m ->
+                                        QuietButton(if (m == stbModel) "✓ $m" else m) {
+                                            stbModel = m
+                                            pickModel = false
+                                        }
+                                    }
+                                }
+                            }
                             if (moreStalker) {
                                 TvTextField("Serial number – optional", serial, { serial = it })
                                 TvTextField("Device ID 1 – optional", deviceId1, { deviceId1 = it })
@@ -265,6 +283,7 @@ fun SetupScreen(
                                 includeVod = initial?.includeVod ?: true,
                                 mac = if (type == SourceType.STALKER) io.github.axon07.channelbox.data.StalkerClient.normalizeMac(mac) else "",
                                 serial = if (type == SourceType.STALKER) serial.trim() else "",
+                                stbModel = if (type == SourceType.STALKER) stbModel else "",
                                 deviceId1 = if (type == SourceType.STALKER) deviceId1.trim() else "",
                                 deviceId2 = if (type == SourceType.STALKER) deviceId2.trim() else "",
                             )

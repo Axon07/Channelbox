@@ -41,6 +41,8 @@ data class Playlist(
     /** Stalker portal: the MAC address the provider registered, and optional box identity. */
     val mac: String = "",
     val serial: String = "",
+    /** Stalker: the MAG model to present as (some providers register a particular box). */
+    val stbModel: String = "",
     val deviceId1: String = "",
     val deviceId2: String = "",
     /** Use the guide the provider gives with the playlist (M3U url-tvg, Xtream xmltv.php, portal guide). */
@@ -49,6 +51,7 @@ data class Playlist(
     fun stalkerAccount() = StalkerAccount(
         portalUrl = xtServer, mac = mac, login = xtUser, password = xtPass,
         serial = serial, deviceId1 = deviceId1, deviceId2 = deviceId2,
+        model = stbModel.ifBlank { StalkerClient.DEFAULT_MODEL },
     )
 
     /** Name to show: the one the user gave, else the server's host name. */
@@ -71,7 +74,7 @@ data class Playlist(
             "id" to JsonPrimitive(id), "name" to JsonPrimitive(name), "type" to JsonPrimitive(type.name),
             "m3u" to JsonPrimitive(m3uUrl), "epg" to JsonPrimitive(epgUrl), "server" to JsonPrimitive(xtServer),
             "user" to JsonPrimitive(xtUser), "pass" to JsonPrimitive(xtPass), "enabled" to JsonPrimitive(enabled),
-            "vod" to JsonPrimitive(includeVod), "mac" to JsonPrimitive(mac), "sn" to JsonPrimitive(serial),
+            "vod" to JsonPrimitive(includeVod), "mac" to JsonPrimitive(mac), "sn" to JsonPrimitive(serial), "stb" to JsonPrimitive(stbModel),
             "dev1" to JsonPrimitive(deviceId1), "dev2" to JsonPrimitive(deviceId2),
             "providerGuide" to JsonPrimitive(useProviderGuide),
         )
@@ -89,7 +92,7 @@ data class Playlist(
                 m3uUrl = str("m3u"), epgUrl = str("epg"), xtServer = str("server"), xtUser = str("user"),
                 xtPass = str("pass"), enabled = (o["enabled"] as? JsonPrimitive)?.booleanOrNull ?: true,
                 includeVod = (o["vod"] as? JsonPrimitive)?.booleanOrNull ?: true,
-                mac = str("mac"), serial = str("sn"), deviceId1 = str("dev1"), deviceId2 = str("dev2"),
+                mac = str("mac"), serial = str("sn"), stbModel = str("stb"), deviceId1 = str("dev1"), deviceId2 = str("dev2"),
                 useProviderGuide = (o["providerGuide"] as? JsonPrimitive)?.booleanOrNull ?: true,
             )
         }
