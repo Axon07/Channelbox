@@ -26,6 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -458,7 +462,16 @@ fun ActionDialog(title: String, subtitle: String?, actions: List<DialogAction>) 
     }
     // Short yes/no questions get two buttons side by side; menus get a tidy list.
     val compact = actions.size <= 2 && actions.all { it.label.length <= 14 }
-    DialogCard(width = if (compact) 420.dp else 400.dp) {
+    // If the screen behind takes the focus (e.g. a list that just changed), take it back:
+    // otherwise OK and the arrows act on the screen behind the dialog.
+    var hadFocus by remember { mutableStateOf(false) }
+    DialogCard(
+        width = if (compact) 420.dp else 400.dp,
+        modifier = Modifier.onFocusChanged { st ->
+            if (st.hasFocus) hadFocus = true
+            else if (hadFocus) runCatching { first.requestFocus() }
+        },
+    ) {
         DialogTitle(title, subtitle)
         Spacer(Modifier.height(16.dp))
         if (compact) {

@@ -1571,6 +1571,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             )
             Mode.VOD -> {
                 VodScreen(vodBrowser, vm, onPlay = { item, show -> playVod(item, show) })
+                androidx.compose.runtime.SideEffect { vodBrowser.blocked = vodResume != null }
                 vodResume?.let { (item, show, at) ->
                     ActionDialog(
                         title = item.title,

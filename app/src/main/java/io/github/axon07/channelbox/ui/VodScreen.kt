@@ -64,6 +64,8 @@ import kotlinx.coroutines.flow.conflate
 /** What the Movies / TV Shows screens are showing. Kept outside the screen so it survives playback. */
 @Stable
 class VodBrowser {
+    /** A dialog is open over the library (e.g. Resume / Start over): don't take the focus from it. */
+    var blocked by mutableStateOf(false)
     var kind by mutableStateOf(VodKind.MOVIE)
     /** null = all, [VOD_CONTINUE] = continue watching, else a category name. */
     var category by mutableStateOf<String?>(null)
@@ -333,7 +335,7 @@ private fun LibraryScreen(
                         PosterCard(
                             item = item,
                             progress = progress[item.id],
-                            focusMe = item.id == b.focusId,
+                            focusMe = item.id == b.focusId && !b.blocked,
                             focusToken = b.focusToken,
                             onFocused = { if (b.focusId == item.id) b.focusId = null },
                             onClick = {
@@ -583,7 +585,7 @@ private fun ShowScreen(
             LazyColumn(state = b.episodeList, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(inSeason, key = { it.id }) { ep ->
                     val requester = remember { FocusRequester() }
-                    if (ep.id == b.focusId) {
+                    if (ep.id == b.focusId && !b.blocked) {
                         LaunchedEffect(b.focusToken) {
                             delay(60)
                             runCatching { requester.requestFocus() }
