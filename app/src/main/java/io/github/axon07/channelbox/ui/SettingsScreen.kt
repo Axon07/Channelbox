@@ -72,7 +72,6 @@ import io.github.axon07.channelbox.data.SettingsStore
 import io.github.axon07.channelbox.data.BackAction
 import io.github.axon07.channelbox.data.DNS_LABELS
 import io.github.axon07.channelbox.data.REFRESH_CHOICES
-import io.github.axon07.channelbox.data.minutesLabel
 import io.github.axon07.channelbox.data.RefreshState
 import io.github.axon07.channelbox.data.SourceType
 import io.github.axon07.channelbox.data.UserAgent
@@ -390,7 +389,7 @@ private fun PlaylistSettings(
     SettingCard(
         title = "Reload automatically",
         description = "Fetch the latest channels and guide in the background",
-        value = if (settings.refreshMinutes > 0) minutesLabel(settings.refreshMinutes) else refreshLabel(settings.refreshHours).substringBefore(" ("),
+        value = if (settings.refreshMinutes > 0) minutesText(settings.refreshMinutes) else refreshLabel(settings.refreshHours).substringBefore(" ("),
         onClick = { openPage(Page.REFRESH) },
     )
     if (settings.playlists.isNotEmpty()) {
@@ -1513,7 +1512,7 @@ private fun SubPage(
             var custom by remember { mutableStateOf(settings.refreshMinutes > 0) }
             ChoiceList(
                 options = REFRESH_CHOICES.map { it.toString() to refreshLabel(it).substringBefore(" (") } +
-                    ("custom" to if (settings.refreshMinutes > 0) tr("Custom – {}").replace("{}", tr(minutesLabel(settings.refreshMinutes))) else tr("Custom…")),
+                    ("custom" to if (settings.refreshMinutes > 0) tr("Custom – {}").replace("{}", minutesText(settings.refreshMinutes)) else tr("Custom…")),
                 selected = if (custom) "custom" else settings.refreshHours.toString(),
                 onSelect = {
                     if (it == "custom") custom = true
@@ -2102,3 +2101,11 @@ private val BUFFER_CHOICES = listOf(
     "large" to "Large",
     "xlarge" to "Very large – for shaky connections",
 )
+
+/** "Every minute", "Every 39 minutes", "Every 2 h 30 min" – translated. */
+private fun minutesText(minutes: Int): String = when {
+    minutes == 1 -> tr("Every minute")
+    minutes < 60 -> tr("Every {} minutes").replace("{}", minutes.toString())
+    minutes % 60 == 0 -> tr("Every {} hours").replace("{}", (minutes / 60).toString())
+    else -> tr("Every {} h {} min").replaceFirst("{}", (minutes / 60).toString()).replaceFirst("{}", (minutes % 60).toString())
+}
