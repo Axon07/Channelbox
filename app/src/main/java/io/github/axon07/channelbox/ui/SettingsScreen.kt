@@ -62,6 +62,9 @@ import androidx.tv.material3.Surface
 import io.github.axon07.channelbox.BuildConfig
 import io.github.axon07.channelbox.data.AppSettings
 import io.github.axon07.channelbox.data.EpgSource
+import io.github.axon07.channelbox.data.RemoteAction
+import io.github.axon07.channelbox.data.RemoteButton
+import io.github.axon07.channelbox.data.defaultLabel
 import io.github.axon07.channelbox.data.EpgStatus
 import io.github.axon07.channelbox.data.GUIDE_PAST_CHOICES
 import io.github.axon07.channelbox.data.GUIDE_REFRESH_CHOICES
@@ -85,7 +88,8 @@ private enum class SettingsCategory(val title: String, val blurb: String) {
     PLAYLISTS("Playlists", "Your TV services: add, edit and reload"),
     EPG("TV guide", "Guide sources, updates and time shift"),
     SOURCE("Channels & groups", "Channel list, groups and movie & show categories"),
-    PLAYBACK("Playback", "Picture, sound, quality and the remote"),
+    PLAYBACK("Playback", "Picture, sound and quality"),
+    REMOTE("Remote control", "Choose what each remote button does"),
     NETWORK("Network & VPN", "VPN, proxy and private DNS"),
     RECORDINGS("Recordings", "Where recordings are saved"),
     STARTUP("Start-up & exit", "Make it behave like a cable box"),
@@ -103,6 +107,7 @@ private fun SettingsCategory.icon(): ImageVector = when (this) {
     SettingsCategory.NETWORK -> AppIcons.Shield
     SettingsCategory.RECORDINGS -> AppIcons.Record
     SettingsCategory.STARTUP -> AppIcons.Power
+    SettingsCategory.REMOTE -> AppIcons.Remote
     SettingsCategory.LANGUAGE -> AppIcons.Globe
     SettingsCategory.PARENTAL -> AppIcons.Lock
     SettingsCategory.UPDATES -> AppIcons.Refresh
@@ -118,7 +123,7 @@ private enum class Page(val title: String) {
     BACK("Back button on the groups menu"), STORAGE("Save recordings to"), IDLE("Back to TV when idle"), GUIDE_DAYS("Days of TV guide"),
     PLAYLIST("Playlist"),
     MOVIE_CATEGORIES("Movie categories"), SHOW_CATEGORIES("TV show categories"),
-    EPG_SOURCES("TV guide sources"), EPG_SOURCE("TV guide source"), PLAYLIST_EPG("TV guide sources"),
+    REMOTE_BUTTON("Remote button"), EPG_SOURCES("TV guide sources"), EPG_SOURCE("TV guide source"), PLAYLIST_EPG("TV guide sources"),
     GUIDE_REFRESH("Update interval"), GUIDE_PAST("Past days to keep"),
 }
 
@@ -146,6 +151,8 @@ fun SettingsScreen(
     var playlistId by rememberSaveable { mutableStateOf<String?>(null) }
     /** Source shown on the EPG_SOURCE page (null = adding a new one). */
     var epgSourceId by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Button shown on the REMOTE_BUTTON page. */
+    var remoteButton by rememberSaveable { mutableStateOf<String?>(null) }
     /** A new source added from a playlist's page is assigned to that playlist. */
     var epgForPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     /** Sub-page to go back to (a source opened from the sources list or a playlist's guides). */
@@ -254,6 +261,14 @@ fun SettingsScreen(
                     Page.EPG_SOURCES -> EpgSourcesPage(settings) { openSource(it, Page.EPG_SOURCES) }
                     Page.PLAYLIST_EPG -> PlaylistEpgPage(settings, vm, playlistId, onSource = { openSource(it, Page.PLAYLIST_EPG) }, onClose = { closePage() })
                     Page.EPG_SOURCE -> EpgSourcePage(settings, vm, epgSourceId, epgForPlaylist, onClose = { closePage() })
+                    Page.REMOTE_BUTTON -> remoteButton?.let { runCatching { RemoteButton.valueOf(it) }.getOrNull() }?.let { b ->
+                        PageHeader(b.label, tr("While watching TV full screen. Default: {}").replace("{}", tr(b.defaultLabel())))
+                        ChoiceList(
+                            options = RemoteAction.entries.map { it.name to (if (it == RemoteAction.DEFAULT) tr("Default") + " – " + tr(b.defaultLabel()) else it.label) },
+                            selected = (settings.remoteMap[b] ?: RemoteAction.DEFAULT).name,
+                            onSelect = { vm.setRemoteAction(b, RemoteAction.valueOf(it)); closePage() },
+                        )
+                    }
                     else -> SubPage(current, settings, vm, onClose = { closePage() }, onOpen = { p ->
                         // Playlist → TV guide sources comes back to the playlist.
                         if (p == Page.PLAYLIST_EPG || p == Page.DNS_BACKUP) pageBack = current
@@ -284,6 +299,10 @@ fun SettingsScreen(
                         SettingsCategory.NETWORK -> NetworkSettingsList(settings, vm) { openPage(it) }
                         SettingsCategory.RECORDINGS -> RecordingSettings(settings, vm, onOpenRecordings) { openPage(it) }
                         SettingsCategory.STARTUP -> StartupSettings(settings, vm, onExit) { openPage(it) }
+                        SettingsCategory.REMOTE -> RemoteSettings(settings, vm) { button ->
+                            remoteButton = button.name
+                            openPage(Page.REMOTE_BUTTON)
+                        }
                         SettingsCategory.LANGUAGE -> {
                             val ctx = androidx.compose.ui.platform.LocalContext.current
                             val languages = remember { I18n.available(ctx) }
@@ -937,6 +956,27 @@ private fun ParentalSettings(settings: AppSettings, vm: TvViewModel) {
     )
 }
 
+/** Settings → Remote control: each button and what it does while watching TV, like TiviMate. */
+@Composable
+private fun RemoteSettings(settings: AppSettings, vm: TvViewModel, onButton: (RemoteButton) -> Unit) {
+    InfoCard("While watching TV", "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons.")
+    RemoteButton.entries.forEach { b ->
+        val action = settings.remoteMap[b]
+        SettingCard(
+            title = b.label,
+            description = if (action == null) tr("Default: {}").replace("{}", tr(b.defaultLabel())) else null,
+            value = action?.label ?: "Default",
+            highlight = action != null,
+            onClick = { onButton(b) },
+        )
+    }
+    if (settings.remoteMap.isNotEmpty()) SettingCard(
+        title = "Reset all buttons",
+        description = "Every button goes back to what it normally does",
+        onClick = { vm.resetRemote() },
+    )
+}
+
 @Composable
 private fun StartupSettings(settings: AppSettings, vm: TvViewModel, onExit: () -> Unit, openPage: (Page) -> Unit) {
     val context = LocalContext.current
@@ -1379,7 +1419,7 @@ private fun SubPage(
                 onSelect = { vm.setGuidePastHours(it.toInt()); onClose() },
             )
         }
-        Page.EPG_SOURCES, Page.EPG_SOURCE, Page.PLAYLIST_EPG -> Unit // shown by SettingsScreen
+        Page.EPG_SOURCES, Page.EPG_SOURCE, Page.PLAYLIST_EPG, Page.REMOTE_BUTTON -> Unit // shown by SettingsScreen
         Page.IDLE -> {
             PageHeader("Back to TV when idle", "If the guide, channel list or a menu is left open with no button pressed, go back to the channel that's playing.")
             ChoiceList(

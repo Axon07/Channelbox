@@ -47,6 +47,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import io.github.axon07.channelbox.data.AppSettings
 import io.github.axon07.channelbox.data.BackAction
+import io.github.axon07.channelbox.data.RemoteAction
+import io.github.axon07.channelbox.data.RemoteButton
 import io.github.axon07.channelbox.data.ChannelEntity
 import io.github.axon07.channelbox.data.ProgramEntity
 import io.github.axon07.channelbox.data.RecStatus
@@ -102,6 +104,8 @@ private val HANDLED_KEYS = OK_KEYS + RECORD_KEYS + setOf(
     AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKeyEvent.KEYCODE_MEDIA_PLAY, AndroidKeyEvent.KEYCODE_MEDIA_PAUSE,
     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, AndroidKeyEvent.KEYCODE_MEDIA_REWIND,
     AndroidKeyEvent.KEYCODE_CAPTIONS, AndroidKeyEvent.KEYCODE_PROG_GREEN,
+    AndroidKeyEvent.KEYCODE_PROG_RED, AndroidKeyEvent.KEYCODE_PROG_YELLOW, AndroidKeyEvent.KEYCODE_PROG_BLUE,
+    AndroidKeyEvent.KEYCODE_MEDIA_STOP,
 ) + (AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9) +
     (AndroidKeyEvent.KEYCODE_NUMPAD_0..AndroidKeyEvent.KEYCODE_NUMPAD_9)
 
@@ -548,6 +552,42 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         mode = Mode.OPTIONS
     }
 
+    /**
+     * Settings → Remote control: the job given to [button] while watching TV full screen.
+     * False when it has none (the button does what it normally does).
+     */
+    fun remoteAction(button: RemoteButton): Boolean {
+        val action = settings.remoteMap[button] ?: return false
+        if (action == RemoteAction.DEFAULT) return false
+        val up = if (settings.invertChannelKeys) -1 else 1
+        when (action) {
+            RemoteAction.DEFAULT, RemoteAction.NOTHING -> Unit
+            RemoteAction.EXIT -> exitApp()
+            RemoteAction.CHANNEL_UP -> vm.zap(up)
+            RemoteAction.CHANNEL_DOWN -> vm.zap(-up)
+            RemoteAction.LAST_CHANNEL -> vm.previousChannel()
+            RemoteAction.CHANNEL_LIST -> openList()
+            RemoteAction.GUIDE -> openGuide()
+            RemoteAction.GROUPS -> openGroups()
+            RemoteAction.INFO -> if (bannerVisible) bannerVisible = false else vm.showBanner()
+            RemoteAction.OPTIONS -> openOptions()
+            RemoteAction.SEARCH -> openSearch()
+            RemoteAction.FAVOURITE -> current?.let { vm.toggleFavorite(it) }
+            RemoteAction.PLAY_PAUSE -> vm.playPauseLive()
+            RemoteAction.REWIND -> vm.skipLive(-REWIND_STEP)
+            RemoteAction.FAST_FORWARD -> if (shift?.archiveFrom != null) vm.skipLive(REWIND_STEP) else if (shift != null) vm.goLive()
+            RemoteAction.LIVE -> if (shift != null) vm.goLive()
+            RemoteAction.RECORD -> vm.toggleRecordCurrent()
+            RemoteAction.CAPTIONS -> toggleCaptions()
+            RemoteAction.MULTIVIEW -> openMultiView()
+            RemoteAction.SETTINGS -> mode = Mode.SETTINGS
+        }
+        return true
+    }
+
+    /** Full screen with nothing else on it (no controls, digits or banner taking the keys). */
+    fun plainPlayer() = mode == Mode.PLAYER && digits.isEmpty() && !(liveFocus != null && touchBar)
+
     /** Plays a past programme from the provider's archive. */
     fun watchCatchUp(channel: ChannelEntity, program: ProgramEntity) = vm.withChannelAccess(channel) {
         if (vm.playCatchUp(channel, program)) {
@@ -720,6 +760,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             Mode.PLAYER -> when {
                 liveFocus != null && touchBar -> liveFocus?.let { pressLiveSlot(it) }
                 digits.isNotEmpty() -> commitDigits()
+                remoteAction(RemoteButton.OK) -> Unit
                 allChannels.isEmpty() -> mode = Mode.SETTINGS
                 // OK shows the control bar with Pause highlighted: OK again pauses.
                 current != null -> {
@@ -753,7 +794,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
 
     fun onLongOk() {
         when (mode) {
-            Mode.PLAYER -> openOptions()
+            Mode.PLAYER -> if (!remoteAction(RemoteButton.OK_HOLD)) openOptions()
             Mode.CHANNEL_LIST -> visible.getOrNull(listIndex)?.let { vm.toggleFavorite(it) }
             Mode.GUIDE -> visible.getOrNull(guide.row)?.let { openProgramMenu(it, guide.programAt(it, guidePrograms)) }
             Mode.RECORDINGS -> recordings.getOrNull(recIndex)?.let {
@@ -811,6 +852,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 AndroidKeyEvent.KEYCODE_DPAD_DOWN -> { playbackToken++; return true }
             }
         }
+        // Remote buttons given another job in Settings → Remote control (full-screen TV only).
+        if (plainPlayer()) RemoteButton.forKey(code)?.let { if (remoteAction(it)) return true }
         when (mode) {
             Mode.PLAYER -> when (code) {
                 AndroidKeyEvent.KEYCODE_DPAD_UP -> vm.zap(up)
@@ -1152,6 +1195,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 digits.isNotEmpty() -> digits = ""
                 touchBar -> touchBar = false
                 bannerVisible -> bannerVisible = false
+                remoteAction(RemoteButton.BACK) -> Unit
                 else -> openGuide()
             }
             Mode.CHANNEL_LIST -> mode = Mode.PLAYER
@@ -1216,6 +1260,14 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     ) {
                         backLongFired = true
                         mode = Mode.PLAYER
+                    }
+                    // Holding Back while watching: whatever Settings → Remote control gives it.
+                    if (native.action == AndroidKeyEvent.ACTION_DOWN && !backLongFired &&
+                        (native.isLongPress || native.repeatCount >= 4) && plainPlayer() &&
+                        settings.remoteMap[RemoteButton.BACK_HOLD] != null
+                    ) {
+                        backLongFired = true
+                        remoteAction(RemoteButton.BACK_HOLD)
                     }
                     // The rest of a long press (repeats and the release) mustn't also act as Back.
                     if (backLongFired) {
@@ -1610,6 +1662,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                             vm.goLive()
                         })
                         add(DialogAction("Multi-view") { openMultiView() })
+                        add(DialogAction("Exit Channelbox") { exitApp() })
                     } else emptyList(),
                     quality = quality,
                     onQuality = {

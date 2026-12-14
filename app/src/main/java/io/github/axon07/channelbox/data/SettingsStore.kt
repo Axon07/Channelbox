@@ -226,6 +226,8 @@ data class AppSettings(
     val language: String = "en",
     val refreshHours: Int = 12,
     val backAction: BackAction = BackAction.ASK_EXIT,
+    /** Settings → Remote control: buttons given another job while watching TV (others: default). */
+    val remoteMap: Map<RemoteButton, RemoteAction> = emptyMap(),
     val autoUpdateCheck: Boolean = true,
     /** Decode audio with FFmpeg even when the box has its own decoder (fixes silent channels on some boxes). */
     val preferSoftwareAudio: Boolean = false,
@@ -323,6 +325,7 @@ class SettingsStore(private val context: Context) {
         val LAST_VOD_REFRESH = longPreferencesKey("last_vod_refresh")
         val REFRESH_HOURS = intPreferencesKey("refresh_hours")
         val BACK_ACTION = stringPreferencesKey("back_action")
+        val REMOTE_MAP = stringPreferencesKey("remote_map")
         val AUTO_UPDATE = booleanPreferencesKey("auto_update_check")
         val SOFTWARE_AUDIO = booleanPreferencesKey("prefer_software_audio")
         val SOFTWARE_VIDEO = booleanPreferencesKey("software_video")
@@ -413,6 +416,12 @@ class SettingsStore(private val context: Context) {
         captionsByDefault = this[Keys.CAPTIONS_DEFAULT] ?: false,
         language = this[Keys.LANGUAGE] ?: "en",
         refreshHours = this[Keys.REFRESH_HOURS] ?: 12,
+        remoteMap = this[Keys.REMOTE_MAP].orEmpty().split(';').mapNotNull { pair ->
+            val (b, a) = pair.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
+            val button = runCatching { RemoteButton.valueOf(b) }.getOrNull() ?: return@mapNotNull null
+            val action = runCatching { RemoteAction.valueOf(a) }.getOrNull() ?: return@mapNotNull null
+            (button to action).takeIf { action != RemoteAction.DEFAULT }
+        }.toMap(),
         backAction = runCatching { BackAction.valueOf(this[Keys.BACK_ACTION] ?: "") }
             .getOrDefault(BackAction.ASK_EXIT),
         autoUpdateCheck = this[Keys.AUTO_UPDATE] ?: true,
@@ -799,6 +808,16 @@ class SettingsStore(private val context: Context) {
     }
     suspend fun setRefreshHours(hours: Int) = context.dataStore.edit { it[Keys.REFRESH_HOURS] = hours }
     suspend fun setBackAction(action: BackAction) = context.dataStore.edit { it[Keys.BACK_ACTION] = action.name }
+
+    /** Gives a remote button another job (DEFAULT = back to normal). */
+    suspend fun setRemoteAction(button: RemoteButton, action: RemoteAction) = context.dataStore.edit { prefs ->
+        val map = prefs[Keys.REMOTE_MAP].orEmpty().split(';').filter { it.isNotBlank() }
+            .associate { it.substringBefore('=') to it.substringAfter('=') }.toMutableMap()
+        if (action == RemoteAction.DEFAULT) map.remove(button.name) else map[button.name] = action.name
+        prefs[Keys.REMOTE_MAP] = map.entries.joinToString(";") { "${it.key}=${it.value}" }
+    }
+
+    suspend fun resetRemote() = context.dataStore.edit { it.remove(Keys.REMOTE_MAP) }
     suspend fun setPreferSoftwareAudio(on: Boolean) = context.dataStore.edit { it[Keys.SOFTWARE_AUDIO] = on }
     suspend fun setSoftwareVideo(on: Boolean) = context.dataStore.edit { it[Keys.SOFTWARE_VIDEO] = on }
     suspend fun setDolbyVision(mode: String) = context.dataStore.edit { it[Keys.DOLBY_VISION] = mode }

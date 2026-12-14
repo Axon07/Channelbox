@@ -1006,6 +1006,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGuideOnStart(on: Boolean) = viewModelScope.launch { c.settings.setGuideOnStart(on) }
 
+    fun setRemoteAction(button: io.github.axon07.channelbox.data.RemoteButton, action: io.github.axon07.channelbox.data.RemoteAction) =
+        viewModelScope.launch { c.settings.setRemoteAction(button, action) }
+
+    fun resetRemote() = viewModelScope.launch { c.settings.resetRemote() }
+
     fun setGuideWithPlaylists(on: Boolean) = viewModelScope.launch { c.settings.setGuideWithPlaylists(on) }
 
     fun setStoreDescriptions(on: Boolean) = viewModelScope.launch { c.settings.setStoreDescriptions(on) }
