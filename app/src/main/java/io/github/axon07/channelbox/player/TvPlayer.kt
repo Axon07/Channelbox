@@ -271,6 +271,17 @@ class TvPlayer(
     fun play(stream: StreamSpec) = open(stream, onDemand = false)
 
     /** Catch-up programme: seekable, plays once. */
+    /**
+     * The live channel playing got a new link (a playlist whose links carry a token that expires):
+     * keep playing, but reconnect with the new link from now on – straight away if it's already
+     * failing.
+     */
+    fun updateLiveSource(stream: StreamSpec) {
+        val s = spec ?: return
+        if (onDemand || s.url == stream.url) return
+        if (_status.value is PlayerStatus.Error) play(stream) else spec = stream
+    }
+
     fun playOnDemand(stream: StreamSpec, startAt: Long = 0) = open(stream, onDemand = true, startAt = startAt)
 
     /** Where an on-demand video starts (kept while a portal link is being fetched). */

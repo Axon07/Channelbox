@@ -72,6 +72,7 @@ import io.github.axon07.channelbox.data.SettingsStore
 import io.github.axon07.channelbox.data.BackAction
 import io.github.axon07.channelbox.data.DNS_LABELS
 import io.github.axon07.channelbox.data.REFRESH_CHOICES
+import io.github.axon07.channelbox.data.minutesLabel
 import io.github.axon07.channelbox.data.RefreshState
 import io.github.axon07.channelbox.data.SourceType
 import io.github.axon07.channelbox.data.UserAgent
@@ -389,7 +390,7 @@ private fun PlaylistSettings(
     SettingCard(
         title = "Reload automatically",
         description = "Fetch the latest channels and guide in the background",
-        value = refreshLabel(settings.refreshHours).substringBefore(" ("),
+        value = if (settings.refreshMinutes > 0) minutesLabel(settings.refreshMinutes) else refreshLabel(settings.refreshHours).substringBefore(" ("),
         onClick = { openPage(Page.REFRESH) },
     )
     if (settings.playlists.isNotEmpty()) {
@@ -1509,11 +1510,40 @@ private fun SubPage(
         }
         Page.REFRESH -> {
             PageHeader("Reload automatically", "How often to fetch the latest channels and programme guide in the background.")
+            var custom by remember { mutableStateOf(settings.refreshMinutes > 0) }
             ChoiceList(
-                options = REFRESH_CHOICES.map { it.toString() to refreshLabel(it).substringBefore(" (") },
-                selected = settings.refreshHours.toString(),
-                onSelect = { vm.setRefreshHours(it.toInt()); onClose() },
+                options = REFRESH_CHOICES.map { it.toString() to refreshLabel(it).substringBefore(" (") } +
+                    ("custom" to if (settings.refreshMinutes > 0) tr("Custom – {}").replace("{}", tr(minutesLabel(settings.refreshMinutes))) else tr("Custom…")),
+                selected = if (custom) "custom" else settings.refreshHours.toString(),
+                onSelect = {
+                    if (it == "custom") custom = true
+                    else {
+                        vm.setRefreshHours(it.toInt())
+                        onClose()
+                    }
+                },
             )
+            if (custom) {
+                // Any number of minutes, for playlists whose links expire (e.g. every 39 minutes).
+                var text by remember { mutableStateOf(settings.refreshMinutes.takeIf { it > 0 }?.toString().orEmpty()) }
+                Spacer(Modifier.height(12.dp))
+                TvTextField("Reload every … minutes (1 or more)", text, { v -> text = v.filter { it.isDigit() }.take(5) }, keyboardType = KeyboardType.Number)
+                InfoCard(
+                    "Short intervals",
+                    "Under 6 hours only the channel list is reloaded (the TV guide keeps its own update interval). Under 15 minutes it happens while Channelbox is open – Android doesn't run background work that often.",
+                )
+                Spacer(Modifier.height(10.dp))
+                ButtonRow(
+                    "Save" to {
+                        val m = text.toIntOrNull()
+                        if (m == null || m < 1) Toast.makeText(context, tr("Type a number of minutes, 1 or more"), Toast.LENGTH_LONG).show()
+                        else {
+                            vm.setRefreshMinutes(m)
+                            onClose()
+                        }
+                    },
+                )
+            }
         }
         Page.BACK -> {
             PageHeader("Back button on the groups menu", "Back goes TV → guide → groups menu. This is what the next press does.")

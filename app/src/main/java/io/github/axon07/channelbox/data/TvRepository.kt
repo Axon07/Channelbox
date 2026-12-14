@@ -235,9 +235,11 @@ class TvRepository(
      * Reloads every playlist, then the guide. [onChannels] runs as soon as the channels (and movies &
      * shows) are saved, so the app can go to the guide while the TV guide keeps loading behind it.
      */
-    suspend fun refresh(onChannels: suspend () -> Unit = {}, forceVod: Boolean = false, only: String? = null): Boolean = withContext(Dispatchers.IO) {
+    /** [quick]: the channel list only – no guide, no movies & shows (short Custom intervals). */
+    suspend fun refresh(onChannels: suspend () -> Unit = {}, forceVod: Boolean = false, only: String? = null, quick: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             vodWritten = false
+            quickReload = quick
             try {
                 refreshLocked(onChannels, forceVod, only)
             } finally {
@@ -262,7 +264,7 @@ class TvRepository(
             val s = settings.current()
             // Movies & shows are huge and change slowly: background reloads fetch them once a day.
             // A reload you start (or a new/changed playlist) always fetches them.
-            val vodDue = forceVod || System.currentTimeMillis() - s.lastVodRefresh > VOD_REFRESH_MS
+            val vodDue = !quickReload && (forceVod || System.currentTimeMillis() - s.lastVodRefresh > VOD_REFRESH_MS)
             val sources = s.playlists.filter { it.enabled }
             val jellyfin = s.jellyfin
             // Jellyfin set to replace the provider's movies & shows: don't load the provider's.
@@ -479,7 +481,7 @@ class TvRepository(
             val now = settings.current()
             // "Update on playlists change" off: the guide waits for its own update (unless there's none yet).
             val hasGuide = db.openHelper.readableDatabase.query("SELECT EXISTS(SELECT 1 FROM programs)").use { it.moveToFirst() && it.getInt(0) == 1 }
-            if (now.guideWithPlaylists || !hasGuide) {
+            if ((now.guideWithPlaylists && !quickReload) || !hasGuide) {
                 // Adding or editing one playlist: only the guides it uses, only for its channels.
                 val plan = guidePlan(now).let { all ->
                     if (!partial) all
@@ -622,6 +624,8 @@ class TvRepository(
     /** Loads every guide source; a source that fails is skipped. Returns the number of programmes stored. */
     /** Highest programme row from before the current guide load; older rows are the old guide. */
     private var oldProgramsUpTo = 0L
+    /** This reload is a quick one (channel list only). */
+    @Volatile private var quickReload = false
     /** "Store program descriptions". */
     @Volatile private var keepDescriptions = true
     /** Guide ids whose old programmes were already swapped for new ones in this load. */

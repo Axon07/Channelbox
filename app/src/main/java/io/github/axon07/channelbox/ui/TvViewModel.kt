@@ -7,6 +7,7 @@ import io.github.axon07.channelbox.container
 import io.github.axon07.channelbox.data.AppSettings
 import io.github.axon07.channelbox.data.BackAction
 import io.github.axon07.channelbox.data.REFRESH_CHOICES
+import io.github.axon07.channelbox.data.QUICK_RELOAD_MINUTES
 import io.github.axon07.channelbox.system.RefreshWorker
 import io.github.axon07.channelbox.data.ChannelEntity
 import io.github.axon07.channelbox.data.ProgramEntity
@@ -1001,7 +1002,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGuideRefreshHours(hours: Int) = viewModelScope.launch {
         c.settings.setGuideRefreshHours(hours)
-        RefreshWorker.schedule(getApplication<Application>(), c.settings.current().refreshHours, hours)
+        RefreshWorker.schedule(getApplication<Application>(), c.settings.current().reloadEveryMinutes, hours)
     }
 
     fun setGuideOnStart(on: Boolean) = viewModelScope.launch { c.settings.setGuideOnStart(on) }
@@ -1373,6 +1374,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 val cur = _current.value ?: return@collect
                 val fresh = list.firstOrNull { it.id == cur.id } ?: return@collect
                 if (fresh != cur) _current.value = fresh
+                // Links with a token that expires: the next reconnect uses the new one.
+                if (fresh.streamUrl != cur.streamUrl) player.updateLiveSource(StreamSpecs.from(fresh)) // ignored while rewound
             }
         }
         player.storageSettings = { settings.value?.storage ?: StorageSettings() }
@@ -1418,7 +1421,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             // Clean up after playlists removed in an older version (or while a reload was running) –
             // after the channel is on, so it never delays the picture.
             runCatching { repo.dropRemovedPlaylists() }
-            val stale = s.refreshHours > 0 && System.currentTimeMillis() - s.lastRefresh > s.refreshHours * HOUR
+            startQuickReloads()
+            val stale = s.reloadEveryMinutes > 0 && System.currentTimeMillis() - s.lastRefresh > s.reloadEveryMinutes * 60_000L
             // Give the channel a few seconds to start before the reload downloads the playlist:
             // on one-connection accounts the two would fight over the connection.
             if (stale && hasChannels && _current.value != null) delay(10_000)
@@ -1426,7 +1430,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 val ready: suspend () -> Unit = {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (autoPlay) ensurePlaying() }
                 }
-                if (repo.refresh(ready) && autoPlay) ensurePlaying()
+                val quick = hasChannels && s.refreshMinutes in 1 until QUICK_RELOAD_MINUTES
+                if (repo.refresh(ready, quick = quick) && autoPlay) ensurePlaying()
             } else {
                 // "Update when the app starts", or the guide's own interval has passed.
                 val guideStale = s.guideRefreshHours > 0 && System.currentTimeMillis() - s.lastGuideRefresh > s.guideRefreshHours * HOUR
@@ -2043,8 +2048,40 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun setBackAction(action: BackAction) = viewModelScope.launch { c.settings.setBackAction(action) }
 
     fun setRefreshHours(hours: Int) = viewModelScope.launch {
+        c.settings.setRefreshMinutes(0)
         c.settings.setRefreshHours(hours)
-        RefreshWorker.schedule(getApplication<Application>(), hours, c.settings.current().guideRefreshHours)
+        RefreshWorker.schedule(getApplication<Application>(), hours * 60, c.settings.current().guideRefreshHours)
+    }
+
+    /** "Custom" reload interval in minutes (e.g. a playlist whose links expire every 39 minutes). */
+    fun setRefreshMinutes(minutes: Int) = viewModelScope.launch {
+        c.settings.setRefreshMinutes(minutes)
+        RefreshWorker.schedule(getApplication<Application>(), c.settings.current().reloadEveryMinutes, c.settings.current().guideRefreshHours)
+        startQuickReloads()
+    }
+
+    private var quickReloads: Job? = null
+
+    /**
+     * Custom intervals shorter than Android's 15-minute minimum for background work: the app
+     * reloads the channel list itself while it's open.
+     */
+    private fun startQuickReloads() {
+        quickReloads?.cancel()
+        quickReloads = viewModelScope.launch {
+            while (true) {
+                val s = c.settings.current()
+                val every = s.reloadEveryMinutes
+                if (s.refreshMinutes <= 0 || every <= 0 || every >= 15) break
+                val wait = s.lastRefresh + every * 60_000L - System.currentTimeMillis()
+                if (wait > 0) delay(wait)
+                if (c.settings.current().refreshMinutes != s.refreshMinutes) continue
+                if (refreshState.value !is RefreshState.Running) {
+                    repo.refresh(quick = true)
+                    if (c.settings.current().lastRefresh < System.currentTimeMillis() - 30_000) delay(60_000) // failed: don't hammer
+                }
+            }
+        }
     }
 
     /** Steps through 6 h → 12 h → 24 h → 48 h → off. */
@@ -2052,7 +2089,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val index = REFRESH_CHOICES.indexOf(currentHours)
         val next = REFRESH_CHOICES[(index + 1).mod(REFRESH_CHOICES.size)]
         c.settings.setRefreshHours(next)
-        RefreshWorker.schedule(getApplication<Application>(), next, c.settings.current().guideRefreshHours)
+        c.settings.setRefreshMinutes(0)
+        RefreshWorker.schedule(getApplication<Application>(), next * 60, c.settings.current().guideRefreshHours)
     }
 
     companion object {

@@ -216,6 +216,17 @@ val REFRESH_CHOICES = listOf(6, 12, 24, 48, 0)
 
 fun refreshLabel(hours: Int) = if (hours <= 0) "Off (only when you choose Reload)" else "Every $hours hours"
 
+/** "Every 1 minute", "Every 39 minutes", "Every 2 h 30 min". */
+fun minutesLabel(minutes: Int): String = when {
+    minutes == 1 -> "Every minute"
+    minutes < 60 -> "Every $minutes minutes"
+    minutes % 60 == 0 -> "Every ${minutes / 60} hours"
+    else -> "Every ${minutes / 60} h ${minutes % 60} min"
+}
+
+/** Custom intervals shorter than this reload the channel list only (not the guide or movies). */
+const val QUICK_RELOAD_MINUTES = 6 * 60
+
 data class AppSettings(
     /** Every TV service, in lineup order. Enabled ones are merged into one channel list. */
     val playlists: List<Playlist> = emptyList(),
@@ -228,6 +239,8 @@ data class AppSettings(
     /** App language ("en" = English). */
     val language: String = "en",
     val refreshHours: Int = 12,
+    /** "Custom" reload interval in minutes (1 and up); 0 = use [refreshHours]. */
+    val refreshMinutes: Int = 0,
     val backAction: BackAction = BackAction.ASK_EXIT,
     /** Settings → Remote control: buttons given another job while watching TV (others: default). */
     val remoteMap: Map<RemoteButton, RemoteAction> = emptyMap(),
@@ -294,6 +307,9 @@ data class AppSettings(
     /** When movies & shows were last downloaded (they're reloaded less often than channels). */
     val lastVodRefresh: Long = 0L,
 ) {
+    /** Minutes between automatic reloads (Custom or the hour choice); 0 = off. */
+    val reloadEveryMinutes: Int get() = if (refreshMinutes > 0) refreshMinutes else refreshHours.coerceAtLeast(0) * 60
+
     /** False until at least one playlist has been added (first-run setup). */
     val hasSource: Boolean get() = playlists.isNotEmpty()
 }
@@ -328,6 +344,7 @@ class SettingsStore(private val context: Context) {
         val LAST_VOD_REFRESH = longPreferencesKey("last_vod_refresh")
         val REFRESH_HOURS = intPreferencesKey("refresh_hours")
         val BACK_ACTION = stringPreferencesKey("back_action")
+        val REFRESH_MINUTES = intPreferencesKey("refresh_minutes")
         val REMOTE_MAP = stringPreferencesKey("remote_map")
         val AUTO_UPDATE = booleanPreferencesKey("auto_update_check")
         val SOFTWARE_AUDIO = booleanPreferencesKey("prefer_software_audio")
@@ -419,6 +436,7 @@ class SettingsStore(private val context: Context) {
         captionsByDefault = this[Keys.CAPTIONS_DEFAULT] ?: false,
         language = this[Keys.LANGUAGE] ?: "en",
         refreshHours = this[Keys.REFRESH_HOURS] ?: 12,
+        refreshMinutes = this[Keys.REFRESH_MINUTES] ?: 0,
         remoteMap = this[Keys.REMOTE_MAP].orEmpty().split(';').mapNotNull { pair ->
             val (b, a) = pair.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
             val button = runCatching { RemoteButton.valueOf(b) }.getOrNull() ?: return@mapNotNull null
@@ -810,6 +828,9 @@ class SettingsStore(private val context: Context) {
         }
     }
     suspend fun setRefreshHours(hours: Int) = context.dataStore.edit { it[Keys.REFRESH_HOURS] = hours }
+    /** "Custom" reload interval; 0 goes back to the hour choices. */
+    suspend fun setRefreshMinutes(minutes: Int) = context.dataStore.edit { it[Keys.REFRESH_MINUTES] = minutes.coerceIn(0, 7 * 24 * 60) }
+
     suspend fun setBackAction(action: BackAction) = context.dataStore.edit { it[Keys.BACK_ACTION] = action.name }
 
     /** Gives a remote button another job (DEFAULT = back to normal). */
