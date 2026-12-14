@@ -243,7 +243,16 @@ fun SetupScreen(
                             }
                         }
                         SourceType.XTREAM -> {
-                            TvTextField("Server (e.g. http://example.com:8080)", server, { server = it }, keyboardType = KeyboardType.Uri)
+                            TvTextField("Server (e.g. http://example.com:8080)", server, { v ->
+                                server = v
+                                // A whole get.php / player_api.php link pasted here: take the login from it too.
+                                val q = v.substringAfter('?', "").split('&').mapNotNull {
+                                    val i = it.indexOf('=')
+                                    if (i <= 0) null else it.substring(0, i).lowercase() to runCatching { java.net.URLDecoder.decode(it.substring(i + 1), "UTF-8") }.getOrDefault(it.substring(i + 1))
+                                }.toMap()
+                                q["username"]?.takeIf { it.isNotBlank() && user.isBlank() }?.let { user = it }
+                                q["password"]?.takeIf { it.isNotBlank() && pass.isBlank() }?.let { pass = it }
+                            }, keyboardType = KeyboardType.Uri)
                             TvTextField("Username", user, { user = it })
                             TvTextField("Password", pass, { pass = it }, password = true)
                         }

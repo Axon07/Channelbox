@@ -99,7 +99,12 @@ class XtreamClient(private val http: OkHttpClient) {
     }
 
     suspend fun load(login: Login): ParsedPlaylist {
-        val auth = getJson(login.api()) as? JsonObject
+        val auth = try {
+            getJson(login.api())
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // A web page instead of the login answer: wrong address, or something in between blocking it.
+            throw IOException("The server didn't answer like an Xtream Codes server – check the server address (e.g. http://example.com:8080)")
+        } as? JsonObject
             ?: throw IOException("Login failed – check the server, username and password")
         val userInfo = auth["user_info"] as? JsonObject
         if (userInfo == null || userInfo.str("auth") == "0") {
@@ -297,7 +302,12 @@ class XtreamClient(private val http: OkHttpClient) {
 
 /** "HTTP://Example.COM:8080/path/" → "http://example.com:8080/path"; adds http:// when missing. */
 internal fun normalizeServer(server: String): String {
-    val raw = server.trim().trimEnd('/')
+    // A whole link pasted into the Server box (…/player_api.php?username=…, …/get.php?…,
+    // …/xmltv.php…, …/c/): keep just the server part.
+    var raw = server.trim().substringBefore('?').substringBefore('#').trimEnd('/')
+    for (end in listOf("/player_api.php", "/panel_api.php", "/get.php", "/xmltv.php", "/c", "/stalker_portal")) {
+        if (raw.endsWith(end, ignoreCase = true)) raw = raw.dropLast(end.length).trimEnd('/')
+    }
     val m = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/]*)(.*)$""").find(raw)
     return if (m != null) {
         val (scheme, host, rest) = m.destructured
