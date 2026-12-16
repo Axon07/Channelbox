@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemBars()
         setContent {
             ChannelboxTheme {
                 TvApp(vm)
@@ -44,6 +45,24 @@ class MainActivity : ComponentActivity() {
                     }
             }
         }
+    }
+
+    /**
+     * Full screen on phones and tablets too: the status bar and the navigation bar (Home, Back,
+     * recent apps) stay hidden; a swipe in from the edge shows them for a moment.
+     */
+    private fun hideSystemBars() {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // The keyboard, a dialog or the share sheet can bring the bars back: hide them again.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
     }
 
     /** Home pressed while watching: keep playing in a small window if that's switched on. */
