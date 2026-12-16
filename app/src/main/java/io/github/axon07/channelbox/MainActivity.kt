@@ -52,7 +52,6 @@ class MainActivity : ComponentActivity() {
      * recent apps) stay hidden; a swipe in from the edge shows them for a moment.
      */
     private fun hideSystemBars() {
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
