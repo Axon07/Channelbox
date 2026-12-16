@@ -299,8 +299,33 @@ class Recorder(
      */
     suspend fun capture(spec: StreamSpec, target: CaptureTarget, until: () -> Boolean, fromLiveEdge: Boolean) {
         val playlist = if (spec.mime == StreamSpecs.MIME_HLS) fetchText(spec, spec.url) else probeHls(spec)
-        if (playlist != null) recordHls(spec, playlist, target, until, fromLiveEdge)
-        else recordProgressive(spec, target, until)
+        val continuous = ContinuousTs(target)
+        if (playlist != null) recordHls(spec, playlist, continuous, until, fromLiveEdge)
+        else recordProgressive(spec, continuous, until)
+    }
+
+    /**
+     * Passes MPEG-TS through [TsTimeline] so reconnects and stream discontinuities don't leave the
+     * file with several clocks (wrong duration, playback jumping back or skipping). fMP4 is untouched.
+     */
+    private class ContinuousTs(private val inner: CaptureTarget) : CaptureTarget {
+        private var timeline: TsTimeline? = null
+
+        override suspend fun open(extension: String) {
+            inner.open(extension)
+            if (extension == "ts") timeline = TsTimeline()
+        }
+
+        override suspend fun write(bytes: ByteArray, length: Int) {
+            val t = timeline ?: return inner.write(bytes, length)
+            val out = t.process(bytes, length)
+            if (out.isNotEmpty()) inner.write(out, out.size)
+        }
+
+        /** The connection restarted: drop the half packet the old one ended on. */
+        fun breakStream() {
+            timeline?.breakStream()
+        }
     }
 
     private inner class Session(var rec: RecordingEntity) : CaptureTarget {
@@ -348,7 +373,7 @@ class Recorder(
         }
     }
 
-    private suspend fun recordProgressive(spec: StreamSpec, session: CaptureTarget, until: () -> Boolean) {
+    private suspend fun recordProgressive(spec: StreamSpec, session: ContinuousTs, until: () -> Boolean) {
         session.open("ts")
         val buffer = ByteArray(64 * 1024)
         var failures = 0
@@ -370,6 +395,7 @@ class Recorder(
                 currentCoroutineContext().ensureActive()
                 if (++failures > 20) throw e
             }
+            session.breakStream()
             if (until()) delay(2_000) // stream dropped: reconnect
         }
     }
@@ -377,7 +403,7 @@ class Recorder(
     private suspend fun recordHls(
         spec: StreamSpec,
         firstText: String,
-        session: CaptureTarget,
+        session: ContinuousTs,
         until: () -> Boolean,
         fromLiveEdge: Boolean,
     ) {
@@ -392,17 +418,32 @@ class Recorder(
         media.mapUri?.let { session.write(fetchBytes(spec, it)) }
 
         val seen = LinkedHashSet<String>()
+        // Newest segment number saved. Numbers are more reliable than links, which some providers
+        // give a new token every time the playlist is fetched (saving the same video again).
+        var lastSequence: Long? = null
         // Pausing live TV: skip what was already shown – keep only the newest segment or two.
-        if (fromLiveEdge && !media.ended) media.segments.dropLast(2).forEach { seen += it.uri }
+        if (fromLiveEdge && !media.ended) media.segments.dropLast(2).forEach {
+            seen += it.uri
+            lastSequence = it.sequence
+        }
         val keys = HashMap<String, ByteArray>()
         var failures = 0
         while (true) {
+            val last = lastSequence
+            val newest = media.segments.lastOrNull()?.sequence
+            // The numbering went backwards (the stream restarted): go by the links until it settles.
+            val bySequence = media.hasSequence && last != null && newest != null && newest >= last - 3
             for (segment in media.segments) {
                 currentCoroutineContext().ensureActive()
                 if (!until()) return
-                if (segment.uri in seen) continue
+                if (bySequence) {
+                    if (segment.sequence <= last!!) continue
+                } else if (segment.uri in seen) {
+                    continue
+                }
                 seen += segment.uri
                 if (seen.size > 3000) seen.remove(seen.first())
+                if (media.hasSequence) lastSequence = segment.sequence
                 try {
                     var data = fetchBytes(spec, segment.uri)
                     val key = segment.key

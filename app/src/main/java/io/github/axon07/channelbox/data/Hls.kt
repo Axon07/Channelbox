@@ -21,6 +21,8 @@ object Hls {
         val segments: List<Segment>,
         val mapUri: String?,
         val ended: Boolean,
+        /** The playlist numbers its segments (#EXT-X-MEDIA-SEQUENCE), so they can be told apart by number. */
+        val hasSequence: Boolean = false,
     )
 
     private val attrRegex = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
@@ -89,6 +91,7 @@ object Hls {
 
     fun parseMedia(text: String, baseUrl: String): Media {
         var sequence = 0L
+        var hasSequence = false
         var target = 6
         var key: Key? = null
         var map: String? = null
@@ -99,8 +102,11 @@ object Hls {
         val segments = ArrayList<Segment>()
         text.lineSequence().map { it.trim() }.forEach { line ->
             when {
-                line.startsWith("#EXT-X-MEDIA-SEQUENCE:") ->
-                    sequence = line.substringAfter(':').trim().toLongOrNull() ?: 0L
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
+                    val n = line.substringAfter(':').trim().toLongOrNull()
+                    sequence = n ?: 0L
+                    hasSequence = n != null
+                }
                 line.startsWith("#EXT-X-TARGETDURATION:") ->
                     target = line.substringAfter(':').trim().toDoubleOrNull()?.toInt() ?: 6
                 line.startsWith("#EXT-X-KEY:") -> {
@@ -127,7 +133,7 @@ object Hls {
                 }
             }
         }
-        return Media(target, segments, map, ended)
+        return Media(target, segments, map, ended, hasSequence)
     }
 
     fun resolve(base: String, ref: String): String {
