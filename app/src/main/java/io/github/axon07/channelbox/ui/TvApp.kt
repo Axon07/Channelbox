@@ -951,9 +951,10 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     // On a closed playlist heading: open it.
                     (menuRows.getOrNull(groupsIndex) as? MenuRow.Header)?.let { it.collapsible && !it.open } == true ->
                         vm.setSectionOpen((menuRows[groupsIndex] as MenuRow.Header).key, true)
-                    // From Live TV in the rail into the groups (other rail items show no groups).
-                    groupsIndex == tileLive -> groupsIndex = groupsLastRow.coerceIn(0, (rowCount - 1).coerceAtLeast(0))
-                    groupsIndex >= rowCount -> Unit
+                    // From any rail item back to the screen you're on: the groups (Live TV). Other
+                    // rail items only open with OK, so ▶ never leaves you stuck in the rail.
+                    groupsIndex >= rowCount && rowCount > 0 -> groupsIndex = groupsLastRow.coerceIn(0, rowCount - 1)
+                    groupsIndex >= rowCount -> if (current != null) mode = Mode.PLAYER
                     else -> mode = Mode.GUIDE
                 }
                 AndroidKeyEvent.KEYCODE_DPAD_LEFT -> when {
@@ -1195,7 +1196,6 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 digits.isNotEmpty() -> digits = ""
                 touchBar -> touchBar = false
                 bannerVisible -> bannerVisible = false
-                remoteAction(RemoteButton.BACK) -> Unit
                 else -> openGuide()
             }
             Mode.CHANNEL_LIST -> mode = Mode.PLAYER

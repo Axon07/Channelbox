@@ -959,7 +959,7 @@ private fun ParentalSettings(settings: AppSettings, vm: TvViewModel) {
 /** Settings → Remote control: each button and what it does while watching TV, like TiviMate. */
 @Composable
 private fun RemoteSettings(settings: AppSettings, vm: TvViewModel, onButton: (RemoteButton) -> Unit) {
-    InfoCard("While watching TV", "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons.")
+    InfoCard("While watching TV", "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons, and a press of Back always opens the guide – the way back to the menus and Settings.")
     RemoteButton.entries.forEach { b ->
         val action = settings.remoteMap[b]
         SettingCard(

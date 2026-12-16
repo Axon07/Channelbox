@@ -7,7 +7,8 @@ import android.view.KeyEvent
  * control), like TiviMate. [hold] = the action for holding the button down rather than pressing it.
  */
 enum class RemoteButton(val label: String, val keys: Set<Int>, val hold: Boolean = false) {
-    BACK("Back", setOf(KeyEvent.KEYCODE_BACK)),
+    // A press of Back can't be changed: it's the way back to the guide, the menus and Settings
+    // from anywhere, so no mapping can lock anyone out (as in TiviMate). Holding it can.
     BACK_HOLD("Back – hold", setOf(KeyEvent.KEYCODE_BACK), hold = true),
     OK("OK", setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)),
     OK_HOLD("OK – hold", setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER), hold = true),
@@ -66,7 +67,6 @@ enum class RemoteAction(val label: String) {
 
 /** What a button does by default, in words (shown next to "Default"). */
 fun RemoteButton.defaultLabel(): String = when (this) {
-    RemoteButton.BACK -> "TV guide"
     RemoteButton.BACK_HOLD -> "Nothing"
     RemoteButton.OK -> "Show the controls"
     RemoteButton.OK_HOLD -> "Options menu"
