@@ -79,6 +79,7 @@
  "Choose a 4-digit PIN": "4桁の PIN を選択",
  "Choose another file": "別のファイルを選ぶ",
  "Choose at least one playlist": "プレイリストを 1 つ以上選んでください",
+ "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons, and a press of Back always opens the guide – the way back to the menus and Settings.": "チャンネルを全画面で見ているときの各ボタンの動作を選びます。メニューや番組表では通常どおりで、「戻る」を押すと必ず番組表が開きます – メニューや設定に戻る道です。",
  "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons.": "チャンネルを全画面で見ているときの各ボタンの動作を選びます。メニューや番組表では通常どおりです。",
  "Choose what each remote button does": "リモコンの各ボタンの動作を選びます",
  "Choose where new recordings are kept. Existing recordings stay where they are.": "新しい録画の保存先を選択します。既存の録画は移動しません。",

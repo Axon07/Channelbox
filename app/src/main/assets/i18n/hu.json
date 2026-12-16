@@ -79,6 +79,7 @@
  "Choose a 4-digit PIN": "Válasszon 4 jegyű PIN-t",
  "Choose another file": "Másik fájl választása",
  "Choose at least one playlist": "Válassz legalább egy listát",
+ "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons, and a press of Back always opens the guide – the way back to the menus and Settings.": "Válaszd ki, mit csináljon egy gomb, amikor a csatorna teljes képernyőn fut. A menük és a műsorújság megtartják a szokásos gombjaikat, a Vissza megnyomása pedig mindig a műsorújságot nyitja meg – az utat vissza a menükhöz és a Beállításokhoz.",
  "Choose what each button does when a channel is full screen. Menus and the guide keep their usual buttons.": "Válaszd ki, mit csináljon egy gomb, amikor a csatorna teljes képernyőn fut. A menük és a műsorújság megtartják a szokásos gombjaikat.",
  "Choose what each remote button does": "Válaszd ki, mit csináljon a távirányító egyes gombjai",
  "Choose where new recordings are kept. Existing recordings stay where they are.": "Válassza ki az új felvételek helyét. A meglévők a helyükön maradnak.",
