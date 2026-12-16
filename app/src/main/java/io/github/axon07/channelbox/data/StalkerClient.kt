@@ -147,10 +147,22 @@ class StalkerClient(
         "type" to "stb", "action" to "handshake", "token" to previous, "prehash" to prehash(mac),
     )
 
+    /**
+     * Send the whole MAG fingerprint (serial, device ids and signature – the box's own, or ones
+     * derived from the MAC like StbEmu does). Only after a portal turns the plain profile down:
+     * portals that never asked for them pin whatever they see first.
+     */
+    @Volatile private var fullIdentity = false
+
+    private val serial get() = account.serial.trim().ifEmpty { if (fullIdentity) derivedSerial(mac) else "" }
+    private val deviceId1 get() = account.deviceId1.trim().ifEmpty { if (fullIdentity) derivedDeviceId(mac) else "" }
+    private val deviceId2 get() = account.deviceId2.trim().ifEmpty { if (fullIdentity) derivedDeviceId(mac) else "" }
+
     private fun profile(url: String, notValid: Boolean, secondStep: Boolean = false) {
+        val sn = serial
         val metrics = buildString {
             append("{\"mac\":\"").append(mac).append('"')
-            if (account.serial.isNotBlank()) append(",\"sn\":\"").append(account.serial.trim()).append('"')
+            if (sn.isNotEmpty()) append(",\"sn\":\"").append(sn).append('"')
             append(",\"model\":\"").append(model).append("\",\"type\":\"STB\",\"uid\":\"\",\"random\":\"").append(random).append("\"}")
         }
         val params = linkedMapOf(
@@ -160,17 +172,29 @@ class StalkerClient(
             "not_valid_token" to if (notValid) "1" else "0",
             "auth_second_step" to if (secondStep) "1" else "0",
             "metrics" to metrics,
+            // Newer portals turn a box away as "old firmware" without these two.
+            "hw_version_2" to hwVersion2(mac),
+            "api_signature" to "262",
             "timestamp" to (System.currentTimeMillis() / 1000).toString(),
             "prehash" to prehash(mac),
         )
-        if (account.serial.isNotBlank()) params["sn"] = account.serial.trim()
-        if (account.deviceId1.isNotBlank()) params["device_id"] = account.deviceId1.trim()
-        if (account.deviceId2.isNotBlank()) params["device_id2"] = account.deviceId2.trim()
+        if (sn.isNotEmpty()) params["sn"] = sn
+        if (deviceId1.isNotEmpty()) params["device_id"] = deviceId1
+        if (deviceId2.isNotEmpty()) params["device_id2"] = deviceId2
+        if (fullIdentity) params["signature"] = signature(mac, sn, deviceId1, deviceId2)
         val js = (call(url, params, withToken = true) as? Map<*, *>)?.get("js") as? Map<*, *> ?: return
         (js["watchdog_timeout"]?.toString()?.toDoubleOrNull()?.toInt())?.let { watchdogSeconds = it.coerceIn(30, 3600) }
         val text = listOfNotNull(js["msg"], js["block_msg"]).map { stripTags(it.toString()) }
             .filter { it.isNotBlank() }.distinct().joinToString(" – ")
-        when (js["status"]?.toString()?.trim()?.toDoubleOrNull()?.toInt()) {
+        val status = js["status"]?.toString()?.trim()?.toDoubleOrNull()?.toInt()
+        // "Old firmware, missing metrics or hash", "device not supported"…: try once more as a
+        // complete MAG box, with the serial, device ids and signature a real one sends.
+        if (status == 1 && !fullIdentity && FIRMWARE_REFUSAL.containsMatchIn(text)) {
+            fullIdentity = true
+            profile(url, notValid, secondStep)
+            return
+        }
+        when (status) {
             1 -> throw StalkerException(
                 "The portal refused this MAC address" + (if (text.isNotEmpty()) ": $text" else " – check it with your provider")
             )
@@ -180,8 +204,8 @@ class StalkerClient(
                     throw StalkerException("This portal also needs a username and password – add them to the playlist")
                 }
                 val auth = linkedMapOf("type" to "stb", "action" to "do_auth", "login" to account.login.trim(), "password" to account.password)
-                if (account.deviceId1.isNotBlank()) auth["device_id"] = account.deviceId1.trim()
-                if (account.deviceId2.isNotBlank()) auth["device_id2"] = account.deviceId2.trim()
+                if (deviceId1.isNotEmpty()) auth["device_id"] = deviceId1
+                if (deviceId2.isNotEmpty()) auth["device_id2"] = deviceId2
                 val ok = (call(url, auth, withToken = true) as? Map<*, *>)?.get("js")
                 if (ok != true && ok?.toString() != "true" && ok?.toString() != "1") {
                     throw StalkerException("The portal didn't accept the username and password" + if (text.isNotEmpty()) ": $text" else "")
@@ -770,6 +794,22 @@ class StalkerClient(
             is Boolean -> v
             else -> v.toString().trim().lowercase().let { it.isNotEmpty() && it != "0" && it != "false" && it != "null" }
         }
+
+        /** Refusals that mean "you don't look like a real, current MAG box". */
+        private val FIRMWARE_REFUSAL = Regex("firmware|metrics|hash|not supported|signature|device id|update", RegexOption.IGNORE_CASE)
+
+        private fun hex(algorithm: String, text: String, upper: Boolean = true): String =
+            MessageDigest.getInstance(algorithm).digest(text.toByteArray()).joinToString("") { if (upper) "%02X".format(it) else "%02x".format(it) }
+
+        /** A serial number of the kind MAG boxes have, stable for the MAC. */
+        fun derivedSerial(mac: String): String = hex("MD5", mac.uppercase()).take(13)
+
+        /** A device id of the kind MAG boxes have, stable for the MAC. */
+        fun derivedDeviceId(mac: String): String = hex("SHA-256", mac.uppercase())
+
+        fun signature(mac: String, sn: String, id1: String, id2: String): String = hex("SHA-256", mac.uppercase() + sn + id1 + id2)
+
+        fun hwVersion2(mac: String): String = hex("SHA-1", mac.uppercase(), upper = false)
 
         fun prehash(mac: String): String =
             MessageDigest.getInstance("SHA-1").digest(mac.uppercase().toByteArray()).joinToString("") { "%02X".format(it) }

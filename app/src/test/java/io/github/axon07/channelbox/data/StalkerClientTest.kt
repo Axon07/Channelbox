@@ -120,6 +120,24 @@ class StalkerClientTest {
     }
 
     @Test
+    fun portalThatWantsTheWholeBoxGetsIt() {
+        portal.strictBox = true
+        val c = client()
+        c.connect()
+        val profiles = portal.calls.filter { it.action == "get_profile" }
+        // The plain profile first (portals that never asked pin what they see), then the full box.
+        assertTrue(profiles.first().query["signature"].isNullOrEmpty())
+        val full = profiles.last().query
+        assertEquals(StalkerClient.derivedSerial(MAC), full["sn"])
+        assertEquals(StalkerClient.derivedDeviceId(MAC), full["device_id"])
+        assertEquals(StalkerClient.hwVersion2(MAC), full["hw_version_2"])
+        assertEquals("262", full["api_signature"])
+        assertTrue(full["metrics"]!!.contains(StalkerClient.derivedSerial(MAC)))
+        // Signed in: the channels load.
+        assertEquals(3, StalkerLoader.channels(c, "pl") {}.size)
+    }
+
+    @Test
     fun loadsAllChannelsWithTheirGroups() {
         val c = client()
         val list = StalkerLoader.channels(c, "pl") {}
@@ -368,6 +386,8 @@ class StalkerClientTest {
         var linkOnPortalHost = false
         var guideAsList = false
         var noWholeGuide = false
+        /** Turns away a box without the full MAG fingerprint ("Old firmware, missing metrics or hash"). */
+        var strictBox = false
         private var loggedIn = false
 
         fun dropToken() {
@@ -399,6 +419,9 @@ class StalkerClientTest {
             if (bearer != token) return text("Authorization failed.")
             if (type == "stb" && action == "get_profile") {
                 if (mac == "00:1A:79:00:00:00") return json("""{"js":{"status":1,"msg":"MAC <b>not registered</b>"}}""")
+                if (strictBox && (q["signature"].isNullOrEmpty() || q["sn"].isNullOrEmpty() || q["hw_version_2"].isNullOrEmpty())) {
+                    return json("""{"js":{"status":1,"msg":"Old firmware, missing metrics or hash","block_msg":"Your device is not supported."}}""")
+                }
                 if (requireLogin && q["auth_second_step"] != "1") return json("""{"js":{"status":2,"msg":"Login required"}}""")
                 if (requireLogin && !loggedIn) return json("""{"js":{"status":2}}""")
                 active = token
