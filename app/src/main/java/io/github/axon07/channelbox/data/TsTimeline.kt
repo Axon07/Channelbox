@@ -8,16 +8,19 @@ package io.github.axon07.channelbox.data
  * restarts. Saved as-is, one file then holds several unrelated timelines: players work out a duration
  * of many hours, jump back to earlier parts ("looping") or skip ahead past content.
  *
- * Every timestamp goes through one offset. When a timestamp jumps backwards or far ahead of the clock
- * so far, the offset is moved so the new part carries on just after the old one. Packets are passed
+ * Every timestamp goes through one offset. The stream's master clock (PCR) only ever moves forward in
+ * small steps, so when it jumps backwards or far ahead the offset is moved so the new part carries on
+ * just after the old one. Audio and video timestamps are checked against the PCR with a wide margin
+ * (they normally run a little ahead of it), which catches a restart that shows up in them before
+ * the next PCR arrives, without being fooled by streams whose sound and picture are offset. Packets are passed
  * through whole: bytes that aren't part of a 188-byte packet (a packet cut off by a reconnect,
  * junk between connections) are dropped.
  */
 class TsTimeline {
     private var pending = ByteArray(0)
     private var offset = 0L
-    /** Highest timestamp written so far (90 kHz, 33-bit), or -1 before the first one. */
-    private var newest = -1L
+    /** The last PCR written (90 kHz, 33-bit), or -1 before the first one. */
+    private var clock = -1L
 
     /** How many times the clock had to be joined up (for tests and logs). */
     var joins = 0
@@ -57,7 +60,7 @@ class TsTimeline {
             val afLength = b[p + 4].u
             if (afLength > 183) return
             if (afLength >= 7 && (b[p + 5].u and 0x10) != 0) {
-                writePcr(b, p + 6, adjust(readPcr(b, p + 6), PCR_GAP))
+                writePcr(b, p + 6, adjustPcr(readPcr(b, p + 6)))
             }
             payload = p + 5 + afLength
         }
@@ -71,24 +74,35 @@ class TsTimeline {
         if (b[payload + 6].u and 0xC0 != 0x80) return
         val flags = b[payload + 7].u shr 6
         // DTS first: it's the earlier of the two, so a jump is caught before PTS is moved.
-        if (flags == 3 && payload + 19 <= end) writePts(b, payload + 14, adjust(readPts(b, payload + 14), PES_GAP))
-        if (flags >= 2) writePts(b, payload + 9, adjust(readPts(b, payload + 9), PES_GAP))
+        if (flags == 3 && payload + 19 <= end) writePts(b, payload + 14, adjustPes(readPts(b, payload + 14)))
+        if (flags >= 2) writePts(b, payload + 9, adjustPes(readPts(b, payload + 9)))
     }
 
-    private fun adjust(raw: Long, gap: Long): Long {
+    private fun adjustPcr(raw: Long): Long {
         var t = (raw + offset) and MASK
-        if (newest >= 0) {
-            val d = diff(t, newest)
-            if (d < -BACK || d > AHEAD) {
-                // The clock restarted: carry on just after what's already written.
-                val target = (newest + gap) and MASK
-                offset = (target - raw) and MASK
-                t = target
-                joins++
-            }
+        if (clock >= 0) {
+            val d = diff(t, clock)
+            if (d < -PCR_BACK || d > PCR_AHEAD) t = join(raw, PCR_GAP)
         }
-        if (newest < 0 || diff(t, newest) > 0) newest = t
+        clock = t
         return t
+    }
+
+    private fun adjustPes(raw: Long): Long {
+        var t = (raw + offset) and MASK
+        if (clock >= 0) {
+            val d = diff(t, clock)
+            if (d < -PES_WINDOW || d > PES_WINDOW) t = join(raw, PES_GAP)
+        }
+        return t
+    }
+
+    /** The clock restarted: carry on just after what's already written. */
+    private fun join(raw: Long, gap: Long): Long {
+        val target = (clock + gap) and MASK
+        offset = (target - raw) and MASK
+        joins++
+        return target
     }
 
     companion object {
@@ -98,12 +112,14 @@ class TsTimeline {
         private const val WRAP = 1L shl 33
         private const val MASK = WRAP - 1
         private const val HZ = 90_000L
-        /** Further back than this (B-frames, audio vs video, PCR vs PTS) means the clock restarted. */
-        private const val BACK = 5 * HZ
-        /** Further ahead than this means the clock jumped (a gap in the stream is joined up). */
-        private const val AHEAD = 15 * HZ
+        /** The PCR going back further than this means the clock restarted (a little is allowed after a join). */
+        private const val PCR_BACK = 3 * HZ
+        /** The PCR jumping ahead more than this means the clock jumped (a gap in the stream is joined up). */
+        private const val PCR_AHEAD = 5 * HZ
+        /** Audio / video timestamps further than this from the PCR belong to a restarted clock. */
+        private const val PES_WINDOW = 30 * HZ
         private const val PCR_GAP = HZ / 10
-        private const val PES_GAP = HZ / 2
+        private const val PES_GAP = HZ
         private val NO_PES_HEADER = setOf(0xBC, 0xBE, 0xBF, 0xF0, 0xF1, 0xF2, 0xF8, 0xFF)
 
         private val Byte.u get() = toInt() and 0xFF

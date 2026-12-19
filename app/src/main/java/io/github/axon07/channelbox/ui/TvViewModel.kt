@@ -1018,6 +1018,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setStoreDescriptions(on: Boolean) = viewModelScope.launch { c.settings.setStoreDescriptions(on) }
 
+    fun setRecordMp4(on: Boolean) = viewModelScope.launch { c.settings.setRecordMp4(on) }
+
     /** Playlist → TV guide sources: tick or untick a source for this playlist. */
     fun assignEpgSource(sourceId: String, playlistId: String, on: Boolean) = viewModelScope.launch {
         c.settings.assignEpgSource(sourceId, playlistId, on)

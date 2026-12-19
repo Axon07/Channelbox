@@ -97,6 +97,30 @@ class TsTimelineTest {
         assertSmooth(times(out))
     }
 
+    /** An audio packet (PID 0x101, no PCR) starting a PES with a PTS. */
+    private fun audio(pts: Long): ByteArray {
+        val b = ByteArray(188) { 0xFF.toByte() }
+        b[0] = 0x47; b[1] = 0x41; b[2] = 0x01; b[3] = 0x10
+        val p = 4
+        b[p] = 0; b[p + 1] = 0; b[p + 2] = 1; b[p + 3] = 0xC0.toByte()
+        b[p + 4] = 0; b[p + 5] = 0; b[p + 6] = 0x80.toByte(); b[p + 7] = 0x80.toByte(); b[p + 8] = 5
+        b[p + 9] = 0x21; b[p + 11] = 1; b[p + 13] = 1
+        TsTimeline.writePts(b, p + 9, pts)
+        return b
+    }
+
+    @Test
+    fun soundRunningWellBehindThePictureIsLeftAlone() {
+        // Video PTS 10 s ahead of the PCR, audio 1 s ahead: an odd stream, but not a restart.
+        val t = TsTimeline()
+        val input = (0 until 50).map { i ->
+            val pcr = 7_000_000L + i * 3600L
+            packet(pcr, pcr + 10 * hz) + audio(pcr + hz)
+        }.reduce { a, b -> a + b }
+        assertTrue(input.contentEquals(t.process(input)))
+        assertEquals(0, t.joins)
+    }
+
     @Test
     fun brokenPacketsAndSplitWritesAreHandled() {
         val t = TsTimeline()

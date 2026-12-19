@@ -869,6 +869,13 @@ private fun RecordingSettings(settings: AppSettings, vm: TvViewModel, onOpenReco
         },
         onClick = { openPage(Page.STORAGE) },
     )
+    SettingCard(
+        title = "Save as MP4",
+        description = if (st.type == "smb" || st.type == "webdav") "Recordings on a network share stay .ts"
+        else "When a recording finishes it's turned into an MP4 – the same picture and sound, nothing re-encoded. Off keeps the original .ts",
+        toggle = settings.recordMp4,
+        onClick = { vm.setRecordMp4(!settings.recordMp4) },
+    )
     if (st.type == "removable" && drives > 1) {
         SettingCard(
             title = "Which drive",

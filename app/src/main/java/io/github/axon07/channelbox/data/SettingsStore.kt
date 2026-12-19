@@ -281,6 +281,8 @@ data class AppSettings(
     val guideWithPlaylists: Boolean = true,
     /** Keep programme descriptions (off = smaller, faster guide). */
     val storeDescriptions: Boolean = true,
+    /** Turn finished recordings into MP4 (copied as they are, nothing re-encoded). */
+    val recordMp4: Boolean = true,
     /** Hours of past programmes to keep (catch-up shows them). */
     val guidePastHours: Int = 6,
     val lastGuideRefresh: Long = 0L,
@@ -400,6 +402,7 @@ class SettingsStore(private val context: Context) {
         val GUIDE_ON_START = booleanPreferencesKey("guide_on_start")
         val GUIDE_WITH_PLAYLISTS = booleanPreferencesKey("guide_with_playlists")
         val STORE_DESCRIPTIONS = booleanPreferencesKey("guide_descriptions")
+        val RECORD_MP4 = booleanPreferencesKey("record_mp4")
         val EPG_DISMISSED = stringPreferencesKey("epg_dismissed")
         val GUIDE_PAST = intPreferencesKey("guide_past_hours")
         val LAST_GUIDE_REFRESH = longPreferencesKey("last_guide_refresh")
@@ -464,6 +467,7 @@ class SettingsStore(private val context: Context) {
         guideOnStart = this[Keys.GUIDE_ON_START] ?: false,
         guideWithPlaylists = this[Keys.GUIDE_WITH_PLAYLISTS] ?: true,
         storeDescriptions = this[Keys.STORE_DESCRIPTIONS] ?: true,
+        recordMp4 = this[Keys.RECORD_MP4] ?: true,
         guidePastHours = this[Keys.GUIDE_PAST] ?: 6,
         lastGuideRefresh = this[Keys.LAST_GUIDE_REFRESH] ?: 0L,
         pinHash = this[Keys.PIN_HASH],
@@ -612,6 +616,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setGuideOnStart(on: Boolean) = context.dataStore.edit { it[Keys.GUIDE_ON_START] = on }
     suspend fun setGuideWithPlaylists(on: Boolean) = context.dataStore.edit { it[Keys.GUIDE_WITH_PLAYLISTS] = on }
     suspend fun setStoreDescriptions(on: Boolean) = context.dataStore.edit { it[Keys.STORE_DESCRIPTIONS] = on }
+
+    suspend fun setRecordMp4(on: Boolean) = context.dataStore.edit { it[Keys.RECORD_MP4] = on }
 
     /** Assigns a source to a playlist or takes it off (Playlist → TV guide sources). */
     suspend fun assignEpgSource(sourceId: String, playlistId: String, on: Boolean) = editEpgSources { list ->

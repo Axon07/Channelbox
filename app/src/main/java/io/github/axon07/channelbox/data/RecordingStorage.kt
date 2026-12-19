@@ -47,6 +47,9 @@ class RecordingStorage(
     private val settings: SettingsStore,
 ) {
 
+    /** Finished recordings are turned into MP4 (Settings → Recordings). */
+    suspend fun saveAsMp4(): Boolean = settings.current().recordMp4
+
     fun localDirectory(): File =
         (context.getExternalFilesDir("recordings") ?: File(context.filesDir, "recordings")).also { it.mkdirs() }
 

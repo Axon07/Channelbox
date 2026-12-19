@@ -79,9 +79,52 @@ class Recorder(
 
     suspend fun delete(recording: RecordingEntity) {
         RecordingWorker.cancel(context, recording.id)
-        dao.get(recording.id)?.filePath?.let { storage.delete(it) }
+        RecordingWorker.cancelConvert(context, recording.id)
+        dao.get(recording.id)?.filePath?.let { path ->
+            storage.delete(path)
+            if (path.startsWith("/")) withContext(Dispatchers.IO) { mp4Part(File(path)).delete() }
+        }
         dao.delete(recording.id)
     }
+
+    /**
+     * Turns finished recording [id] from .ts into .mp4: the audio and video are moved over as they
+     * are (nothing re-encoded, nothing added). If the channel's formats can't go into MP4, there
+     * isn't room for the copy, or anything goes wrong, the .ts is kept as it was.
+     */
+    suspend fun convertToMp4(id: Long) = withContext(Dispatchers.IO) {
+        val rec = dao.get(id) ?: return@withContext
+        val path = rec.filePath ?: return@withContext
+        if (rec.status != RecStatus.DONE || !path.startsWith("/") || !path.endsWith(".ts", ignoreCase = true)) return@withContext
+        if (!rec.drmType.isNullOrBlank()) return@withContext // saved still encrypted as delivered: left as it is
+        val ts = File(path)
+        if (!ts.isFile) return@withContext
+        val folder = ts.parentFile ?: return@withContext
+        if (folder.usableSpace < ts.length() + MP4_SPARE_BYTES) return@withContext
+        val part = mp4Part(ts)
+        val mp4 = File(folder, ts.name.dropLast(3) + ".mp4")
+        part.delete()
+        val job = currentCoroutineContext().job
+        val ok = try {
+            TsToMp4.convert(ts, part) { !job.isActive }
+            true
+        } catch (e: CancellationException) {
+            part.delete()
+            throw e
+        } catch (e: Exception) {
+            false // unsupported formats or a damaged file: keep the .ts
+        }
+        currentCoroutineContext().ensureActive()
+        val now = dao.get(id)
+        if (!ok || part.length() == 0L || now == null || now.filePath != path || !part.renameTo(mp4)) {
+            part.delete()
+            return@withContext
+        }
+        dao.update(now.copy(filePath = mp4.absolutePath, sizeBytes = mp4.length()))
+        ts.delete()
+    }
+
+    private fun mp4Part(ts: File) = File(ts.parentFile, ts.name.dropLast(3) + ".mp4.part")
 
     /** Recordings left "recording" by a crash or reboot get closed off. */
     suspend fun tidyUp() {
@@ -370,6 +413,12 @@ class Recorder(
             }
             rec = rec.copy(status = status, sizeBytes = written, error = problem, filePath = location ?: rec.filePath)
             dao.update(rec)
+            val path = rec.filePath
+            if (status == RecStatus.DONE && path != null && path.startsWith("/") && path.endsWith(".ts") &&
+                rec.drmType.isNullOrBlank() && storage.saveAsMp4()
+            ) {
+                RecordingWorker.convert(context, rec.id)
+            }
         }
     }
 
@@ -421,6 +470,9 @@ class Recorder(
         // Newest segment number saved. Numbers are more reliable than links, which some providers
         // give a new token every time the playlist is fetched (saving the same video again).
         var lastSequence: Long? = null
+        // A few servers never move the numbers on: then the links are all there is to go by.
+        var trustSequence = true
+        var lastNewAt = System.currentTimeMillis()
         // Pausing live TV: skip what was already shown – keep only the newest segment or two.
         if (fromLiveEdge && !media.ended) media.segments.dropLast(2).forEach {
             seen += it.uri
@@ -432,7 +484,8 @@ class Recorder(
             val last = lastSequence
             val newest = media.segments.lastOrNull()?.sequence
             // The numbering went backwards (the stream restarted): go by the links until it settles.
-            val bySequence = media.hasSequence && last != null && newest != null && newest >= last - 3
+            val bySequence = trustSequence && media.hasSequence && last != null && newest != null && newest >= last - 3
+            var foundNew = false
             for (segment in media.segments) {
                 currentCoroutineContext().ensureActive()
                 if (!until()) return
@@ -441,6 +494,8 @@ class Recorder(
                 } else if (segment.uri in seen) {
                     continue
                 }
+                foundNew = true
+                lastNewAt = System.currentTimeMillis()
                 seen += segment.uri
                 if (seen.size > 3000) seen.remove(seen.first())
                 if (media.hasSequence) lastSequence = segment.sequence
@@ -462,6 +517,12 @@ class Recorder(
                 } catch (e: IOException) {
                     if (++failures > 30) throw e // skip the odd broken segment
                 }
+            }
+            if (bySequence && !foundNew && media.segments.any { it.uri !in seen } &&
+                System.currentTimeMillis() - lastNewAt > maxOf(20_000L, media.targetDuration * 3_000L)
+            ) {
+                trustSequence = false // new segments keep coming under the same numbers
+                continue
             }
             if (media.ended || !until()) return
             delay((media.targetDuration * 500L).coerceIn(1_000L, 6_000L))
@@ -530,6 +591,9 @@ class Recorder(
     }
 
     companion object {
+        /** Room left over after the MP4 copy is made (it's about the size of the .ts). */
+        private const val MP4_SPARE_BYTES = 200L * 1024 * 1024
+
         /** File names that mark a recording saved as a folder (index + segments). */
         val FOLDER_INDEXES = setOf(DashRecorder.MANIFEST, HlsFolderRecorder.INDEX)
     }
