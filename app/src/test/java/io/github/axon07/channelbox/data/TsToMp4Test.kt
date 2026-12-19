@@ -151,7 +151,9 @@ class TsToMp4Test {
             TsToMp4.convert(fixture("mpeg2_mp2.ts"), out)
             fail("MPEG-2 video can't go into MP4 without re-encoding")
         } catch (e: TsToMp4.Unsupported) {
-            // expected
+            // expected (the app deletes the unfinished file and keeps the .ts)
+        } finally {
+            out.delete()
         }
     }
 
